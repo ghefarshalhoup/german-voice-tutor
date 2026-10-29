@@ -1,0 +1,842 @@
+"""FastAPI backend for the German voice tutor.
+
+Serves the tutor configuration, the German voice catalog, prompt previews and
+post-session feedback, and creates LiveKit rooms for voice sessions. The
+conversation itself runs in `voice_agent.py`, a separate LiveKit Agents worker
+that reads its settings from the room metadata written here.
+
+GET  /health                      which services are configured
+GET  /voice/tutor/config          characters, scenarios, levels and defaults
+GET  /voice/tutor/voices          German voices from the configured TTS providers
+POST /voice/tutor/prompt-preview  the system prompt a session would use
+POST /voice/token                 create a LiveKit room and a browser token
+POST /agent/tutor/feedback        feedback report on a finished conversation
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import secrets
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from livekit import api as lk_api
+from openai import OpenAI
+from pydantic import BaseModel, Field, ValidationError
+
+_BACKEND = Path(__file__).resolve().parent
+load_dotenv(_BACKEND / ".env.local")
+load_dotenv(_BACKEND / ".env")
+
+import tutor_memory  # noqa: E402
+from scenarios import (  # noqa: E402
+    CORRECTION_MODES,
+    DEFAULT_CORRECTION_MODE,
+    DEFAULT_FEEDBACK_STYLE,
+    DEFAULT_STRETCH,
+    DEFAULT_VIBE,
+    DEFAULT_VOICE_KEY,
+    FALLBACK_VOICE_OPTIONS,
+    FEEDBACK_STYLES,
+    LEVELS,
+    SCENARIOS,
+    VIBES,
+    assemble_tutor_prompt,
+    build_tutor_prompt,
+    build_tutor_prompt_blocks,
+    get_tutor_opener,
+    resolve_tutor_voice,
+    validate_correction_mode,
+    validate_feedback_style,
+    validate_prompt_mode,
+    validate_stretch,
+    validate_tutor_config,
+    validate_tutor_vibe,
+    validate_voice_provider,
+)
+
+_agent_log = logging.getLogger("tutor.server")
+
+# Must match `agent_name` in voice_agent.py: rooms dispatch the worker by name.
+AGENT_NAME = "german-tutor"
+
+_VOICE_PROVIDERS = {"cartesia", "inworld", "piper"}
+
+
+def _explicit_tts_provider() -> str | None:
+    provider = (os.environ.get("VOICE_TTS_PROVIDER") or "").strip().lower()
+    return provider if provider in _VOICE_PROVIDERS else None
+
+
+def _resolved_tts_provider() -> str:
+    explicit = _explicit_tts_provider()
+    if explicit:
+        return explicit
+    if os.environ.get("INWORLD_API_KEY") and not os.environ.get("CARTESIA_API_KEY"):
+        return "inworld"
+    return "cartesia"
+
+
+def _piper_model_path() -> Path | None:
+    raw = (os.environ.get("PIPER_MODEL_PATH") or "").strip()
+    return Path(os.path.expandvars(raw)).expanduser() if raw else None
+
+
+def _piper_configured() -> bool:
+    model = _piper_model_path()
+    return bool(model and model.is_file() and Path(f"{model}.json").is_file())
+
+app = FastAPI(title="German Voice Tutor", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _livekit_settings() -> tuple[str, str, str] | None:
+    url = os.environ.get("LIVEKIT_URL")
+    key = os.environ.get("LIVEKIT_API_KEY")
+    secret = os.environ.get("LIVEKIT_API_SECRET")
+    return (url, key, secret) if url and key and secret else None
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "openai": bool(os.environ.get("OPENAI_API_KEY")),
+        "livekit": _livekit_settings() is not None,
+        "ttsProvider": _resolved_tts_provider(),
+    }
+
+
+_openai_client: OpenAI | None = None
+
+
+def get_openai_client() -> OpenAI:
+    global _openai_client
+    if _openai_client is None:
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not set.")
+        _openai_client = OpenAI(api_key=key)
+    return _openai_client
+
+
+# ---------------------------------------------------------------------------
+# German tutor voice catalog
+# ---------------------------------------------------------------------------
+
+class TutorVoiceOption(BaseModel):
+    voiceKey: str
+    provider: Literal["cartesia", "inworld", "piper"]
+    voiceId: str
+    displayName: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    language: str = "de"
+    fallback: bool = False
+
+
+class TutorVoiceCatalogResponse(BaseModel):
+    voices: list[TutorVoiceOption]
+    fallback: bool = False
+
+
+def _auth_value(prefix: str, key: str) -> str:
+    cleaned = key.strip()
+    if cleaned.lower().startswith(prefix.lower() + " "):
+        return cleaned
+    return f"{prefix} {cleaned}"
+
+
+def _fetch_json(url: str, headers: dict[str, str], timeout: float = 8.0) -> dict[str, Any]:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:200]
+        raise RuntimeError(f"{exc.code} {detail}") from exc
+    return json.loads(raw)
+
+
+def _normalize_tags(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    tags: list[str] = []
+    for item in raw:
+        text = str(item).strip()
+        if text and text not in tags:
+            tags.append(text)
+    return tags[:5]
+
+
+def _normalize_cartesia_voices(payload: dict[str, Any]) -> list[TutorVoiceOption]:
+    voices: list[TutorVoiceOption] = []
+    for raw in payload.get("data", []):
+        if not isinstance(raw, dict):
+            continue
+        voice_id = str(raw.get("id") or "").strip()
+        name = str(raw.get("name") or voice_id).strip()
+        language = str(raw.get("language") or "").lower()
+        if not voice_id or language and not language.startswith("de"):
+            continue
+        gender = str(raw.get("gender") or "").strip()
+        tags = _normalize_tags([gender] if gender else [])
+        voices.append(
+            TutorVoiceOption(
+                voiceKey=f"cartesia:{voice_id}",
+                provider="cartesia",
+                voiceId=voice_id,
+                displayName=name,
+                description=str(raw.get("description") or "").strip(),
+                tags=tags,
+                language="de",
+            )
+        )
+    return voices
+
+
+def _normalize_inworld_voices(payload: dict[str, Any]) -> list[TutorVoiceOption]:
+    voices: list[TutorVoiceOption] = []
+    for raw in payload.get("voices", []):
+        if not isinstance(raw, dict):
+            continue
+        voice_id = str(raw.get("voiceId") or raw.get("name") or "").strip()
+        name = str(raw.get("displayName") or raw.get("name") or voice_id).strip()
+        lang_code = str(raw.get("langCode") or "").lower()
+        languages = [str(x).lower() for x in raw.get("languages", [])] if isinstance(raw.get("languages"), list) else []
+        is_german = lang_code.startswith("de") or "de" in languages or "de_de" in languages
+        if not voice_id or not is_german:
+            continue
+        voices.append(
+            TutorVoiceOption(
+                voiceKey=f"inworld:{voice_id}",
+                provider="inworld",
+                voiceId=voice_id,
+                displayName=name,
+                description=str(raw.get("description") or "").strip(),
+                tags=_normalize_tags(raw.get("tags")),
+                language="de",
+            )
+        )
+    return voices
+
+
+def _list_cartesia_german_voices() -> list[TutorVoiceOption]:
+    api_key = os.environ.get("CARTESIA_API_KEY")
+    if not api_key:
+        return []
+    query = urllib.parse.urlencode({"language": "de", "limit": "100"})
+    payload = _fetch_json(
+        f"https://api.cartesia.ai/voices?{query}",
+        {
+            "Authorization": _auth_value("Bearer", api_key),
+            "Cartesia-Version": os.environ.get("CARTESIA_VERSION") or "2026-03-01",
+        },
+    )
+    return _normalize_cartesia_voices(payload)
+
+
+def _list_inworld_german_voices() -> list[TutorVoiceOption]:
+    api_key = os.environ.get("INWORLD_API_KEY")
+    if not api_key:
+        return []
+    query = urllib.parse.urlencode([("languages", "DE_DE")])
+    payload = _fetch_json(
+        f"https://api.inworld.ai/voices/v1/voices?{query}",
+        {"Authorization": _auth_value("Basic", api_key)},
+    )
+    return _normalize_inworld_voices(payload)
+
+
+def _list_piper_german_voices() -> list[TutorVoiceOption]:
+    if not _piper_configured():
+        return []
+    return [
+        TutorVoiceOption(**item)
+        for item in FALLBACK_VOICE_OPTIONS
+        if item["provider"] == "piper"
+    ]
+
+
+@app.get("/voice/tutor/voices", response_model=TutorVoiceCatalogResponse)
+def tutor_voice_catalog():
+    voices: list[TutorVoiceOption] = []
+    loaders = {
+        "cartesia": _list_cartesia_german_voices,
+        "inworld": _list_inworld_german_voices,
+        "piper": _list_piper_german_voices,
+    }
+    explicit_provider = _explicit_tts_provider()
+    provider_names = [explicit_provider] if explicit_provider else list(loaders)
+    for provider_name in provider_names:
+        loader = loaders[provider_name]
+        try:
+            voices.extend(loader())
+        except Exception as exc:
+            _agent_log.warning("voice catalog: %s lookup failed: %s", provider_name, exc)
+
+    if voices:
+        voices.sort(key=lambda v: (v.provider, v.displayName.lower()))
+        return TutorVoiceCatalogResponse(voices=voices, fallback=False)
+
+    fallback_options = [
+        item
+        for item in FALLBACK_VOICE_OPTIONS
+        if explicit_provider is None or item["provider"] == explicit_provider
+    ]
+    return TutorVoiceCatalogResponse(
+        voices=[TutorVoiceOption(**item) for item in fallback_options],
+        fallback=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# German tutor observer feedback - OpenAI
+# ---------------------------------------------------------------------------
+
+TUTOR_FEEDBACK_MODEL = os.environ.get("TUTOR_FEEDBACK_MODEL") or "gpt-4o"
+TUTOR_FEEDBACK_MAX_TOKENS = 4000
+TUTOR_FEEDBACK_SYSTEM_PROMPT = (
+    "You are an expert German tutor reviewing a completed speaking session. "
+    "Do not continue the conversation. Evaluate ONLY the learner's German "
+    '(the lines marked "Learner:"), never the partner\'s. '
+    "Be comprehensive and generous: walk through every learner turn and surface "
+    "EVERYTHING notable — every strength and every error. Do not limit the number "
+    "of items; a longer conversation should produce a longer report. Order each "
+    "list most-important-first. "
+    "For corrections, cover the full range and label each item with one short "
+    "German category: Kasus, Genus, Verbkonjugation, Wortstellung, Präpositionen, "
+    "Wortwahl, or Natürlichkeit (grammatically fine but not how a native would say "
+    "it). For each correction give the learner's actual phrase, a corrected or more "
+    "natural version, and a brief why. "
+    "For strengths, be specific and generous with a short German category label "
+    "(e.g. Wortschatz, Satzbau, Register, Flüssigkeit, Selbstkorrektur): give what "
+    "the learner said and why it was good. "
+    "A feedback style may be provided; let it shape your tone and what you emphasize "
+    "first, but never let it reduce coverage — always stay thorough. "
+    "Also produce a memory_note for the next session with this character: four short "
+    "fields, ALWAYS written in German (even when the feedback language is English), and "
+    "true to this transcript — summary (what you talked about together), learned (one word "
+    "or phrase the learner picked up), life_detail (one real thing the learner shared about "
+    "their own life), left_off (a thread worth picking up next time). Use an empty string "
+    "for any field you genuinely cannot fill; never invent. "
+    "Use the requested feedback language for explanations, but keep all German "
+    "examples in German. Return strict JSON only, matching this shape: "
+    '{"vibe_check": string, "level_estimate": string, "one_big_win": string, '
+    '"strengths": [{"category": string, "example": string, "note": string}], '
+    '"corrections": [{"category": string, "said": string, "better": string, "why": string}], '
+    '"fresh_words": [{"phrase": string, "meaning": string, "example": string}], '
+    '"repeat_after_me": string[], "next_scene": string, '
+    '"memory_note": {"summary": string, "learned": string, "life_detail": string, "left_off": string}}.'
+)
+
+
+class TutorFeedbackMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class TutorFeedbackRequest(BaseModel):
+    scenario: str
+    level: str
+    vibe: str
+    correctionMode: str = "subtle_recast"
+    feedbackStyle: str = "kind_coach"
+    feedbackLanguage: Literal["en", "de"] = "en"
+    messages: list[TutorFeedbackMessage]
+
+
+class TutorCorrection(BaseModel):
+    category: str
+    said: str
+    better: str
+    why: str
+
+
+class TutorStrength(BaseModel):
+    category: str
+    example: str
+    note: str
+
+
+class TutorFreshWord(BaseModel):
+    phrase: str
+    meaning: str
+    example: str
+
+
+class TutorMemoryNote(BaseModel):
+    # Short German fields persisted per character for cross-session continuity.
+    # All optional so a model that omits the block still parses.
+    summary: str = ""
+    learned: str = ""
+    life_detail: str = ""
+    left_off: str = ""
+
+
+class TutorFeedbackResponse(BaseModel):
+    vibe_check: str
+    level_estimate: str
+    one_big_win: str
+    strengths: list[TutorStrength]
+    corrections: list[TutorCorrection]
+    fresh_words: list[TutorFreshWord]
+    repeat_after_me: list[str]
+    next_scene: str
+    memory_note: TutorMemoryNote = Field(default_factory=TutorMemoryNote)
+
+
+def _has_learner_message(messages: list[TutorFeedbackMessage]) -> bool:
+    return any(m.role == "user" and m.content.strip() for m in messages)
+
+
+def _format_tutor_feedback_transcript(messages: list[TutorFeedbackMessage]) -> str:
+    lines: list[str] = []
+    for msg in messages:
+        text = " ".join(msg.content.split())
+        if not text:
+            continue
+        speaker = "Learner" if msg.role == "user" else "Partner"
+        lines.append(f"{speaker}: {text}")
+    if not any(line.startswith("Learner:") for line in lines):
+        raise HTTPException(
+            status_code=400,
+            detail="at least one learner message is required for feedback",
+        )
+    return "\n".join(lines)
+
+
+def _build_tutor_feedback_user_message(req: TutorFeedbackRequest, transcript: str) -> str:
+    language = "English" if req.feedbackLanguage == "en" else "German"
+    scenario, level = validate_tutor_config(req.scenario, req.level)
+    vibe = validate_tutor_vibe(req.vibe)
+    correction_mode = validate_correction_mode(req.correctionMode)
+    feedback_style = validate_feedback_style(req.feedbackStyle)
+    style_prompt = FEEDBACK_STYLES[feedback_style]["prompt"]
+    return (
+        f"Scenario: {scenario}\n"
+        f"Target level: {level}\n"
+        f"Personality: {vibe}\n"
+        f"Correction mode during chat: {correction_mode}\n"
+        f"Feedback style: {feedback_style}\n"
+        f"Feedback language: {language}\n\n"
+        f"{style_prompt}\n\n"
+        "Transcript:\n"
+        f"{transcript}\n\n"
+        "Return the JSON feedback now."
+    )
+
+
+def _extract_openai_message_text(response: object) -> str:
+    choices = getattr(response, "choices", None)
+    if choices is None and isinstance(response, dict):
+        choices = response.get("choices")
+    if not choices:
+        return ""
+
+    choice = choices[0]
+    message = getattr(choice, "message", None)
+    if message is None and isinstance(choice, dict):
+        message = choice.get("message")
+    if message is None:
+        return ""
+
+    content = getattr(message, "content", None)
+    if content is None and isinstance(message, dict):
+        content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            text = getattr(item, "text", None)
+            if text is None and isinstance(item, dict):
+                text = item.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+        return "".join(parts).strip()
+    return ""
+
+
+def _parse_tutor_feedback_json(raw: str) -> TutorFeedbackResponse:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:]
+        text = text.strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError as exc:
+        _agent_log.warning("tutor feedback: malformed JSON from model: %s", text[:200])
+        raise HTTPException(
+            status_code=502,
+            detail=f"feedback model returned malformed JSON: {exc}",
+        )
+    try:
+        return TutorFeedbackResponse.model_validate(parsed)
+    except ValidationError as exc:
+        _agent_log.warning("tutor feedback: invalid JSON shape: %s", str(exc)[:200])
+        raise HTTPException(
+            status_code=502,
+            detail=f"feedback model returned invalid JSON shape: {exc}",
+        )
+
+
+def run_tutor_feedback(
+    client: "OpenAI",
+    req: TutorFeedbackRequest,
+) -> TutorFeedbackResponse:
+    transcript = _format_tutor_feedback_transcript(req.messages)
+    response = client.chat.completions.create(  # type: ignore[attr-defined]
+        model=TUTOR_FEEDBACK_MODEL,
+        temperature=0.2,
+        max_tokens=TUTOR_FEEDBACK_MAX_TOKENS,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": TUTOR_FEEDBACK_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": _build_tutor_feedback_user_message(req, transcript),
+            },
+        ],
+    )
+    raw = _extract_openai_message_text(response)
+    if not raw:
+        raise HTTPException(
+            status_code=502,
+            detail="feedback model returned empty response",
+        )
+    return _parse_tutor_feedback_json(raw)
+
+
+@app.post("/agent/tutor/feedback", response_model=TutorFeedbackResponse)
+def tutor_feedback(req: TutorFeedbackRequest):
+    if not _has_learner_message(req.messages):
+        raise HTTPException(
+            status_code=400,
+            detail="at least one learner message is required for feedback",
+        )
+    client = get_openai_client()
+    try:
+        result = run_tutor_feedback(client, req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    # Persist the cross-session memory note for this character. Never let a
+    # storage hiccup fail the user-facing feedback response.
+    try:
+        tutor_memory.save_character_note(req.vibe, result.memory_note, req.scenario)
+    except Exception:
+        _agent_log.exception("tutor feedback: failed to persist memory note")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Tutor configuration and prompt preview
+# ---------------------------------------------------------------------------
+
+
+class TutorCharacterOption(BaseModel):
+    key: str
+    name: str
+    description: str = ""
+    defaultVoiceKey: str
+    defaultCorrectionMode: str
+    scenarios: list[str] = Field(default_factory=list)
+
+
+class TutorScenarioOption(BaseModel):
+    key: str
+    label: str
+    detail: str = ""
+    forcedCorrectionMode: Optional[str] = None
+
+
+class TutorChoiceOption(BaseModel):
+    id: str
+    label: str
+    detail: str = ""
+
+
+class TutorConfigResponse(BaseModel):
+    characters: list[TutorCharacterOption]
+    scenarios: list[TutorScenarioOption]
+    levels: list[str]
+    stretchLevels: list[str]
+    correctionModes: list[TutorChoiceOption]
+    feedbackStyles: list[TutorChoiceOption]
+    defaults: dict[str, str]
+    ttsProvider: Optional[Literal["cartesia", "inworld", "piper"]] = None
+
+
+class TutorPromptBlocks(BaseModel):
+    base: str = ""
+    scenario: str = ""
+    character: str = ""
+    correction: str = ""
+    memory: str = ""
+    closing: str = ""
+    preparedContext: str = ""
+    extraRuntimeInstructions: str = ""
+
+
+class TutorPromptPreviewRequest(BaseModel):
+    scenario: str
+    level: str
+    vibe: Optional[str] = None
+    correctionMode: Optional[str] = None
+    stretch: Optional[str] = None
+    promptMode: Literal["default", "appendContext", "custom"] = "default"
+    preparedContext: str = ""
+    extraRuntimeInstructions: str = ""
+    finalPrompt: str = ""
+
+
+class TutorPromptPreviewResponse(BaseModel):
+    mode: Literal["default", "appendContext", "custom"]
+    effectiveCorrectionMode: str
+    blocks: TutorPromptBlocks
+    finalPrompt: str
+
+
+@app.get("/voice/tutor/config", response_model=TutorConfigResponse)
+def tutor_config():
+    """Single source of truth for the tutor UI: characters and the scenarios
+    they own, plus levels / stretch / correction / feedback registries. The
+    frontend renders from this so the TS and Python sides can't drift."""
+    explicit_provider = _explicit_tts_provider()
+    provider_default = next(
+        (
+            item
+            for item in FALLBACK_VOICE_OPTIONS
+            if item["provider"] == explicit_provider
+        ),
+        None,
+    )
+    provider_default_key = (
+        str(provider_default["voiceKey"]) if provider_default else DEFAULT_VOICE_KEY
+    )
+    characters = [
+        TutorCharacterOption(
+            key=key,
+            name=str(c.get("de", key)),
+            description=str(c.get("description", "")),
+            defaultVoiceKey=(
+                provider_default_key
+                if explicit_provider
+                else str(c.get("default_voice_key", DEFAULT_VOICE_KEY))
+            ),
+            defaultCorrectionMode=str(c.get("default_correction_mode", DEFAULT_CORRECTION_MODE)),
+            scenarios=list(c.get("scenarios", [])),
+        )
+        for key, c in VIBES.items()
+    ]
+    scenario_options = [
+        TutorScenarioOption(
+            key=key,
+            label=str(s.get("de", key)),
+            detail=str(s.get("detail", "")),
+            forcedCorrectionMode=s.get("forced_correction_mode"),
+        )
+        for key, s in SCENARIOS.items()
+    ]
+    correction_modes = [
+        TutorChoiceOption(id=key, label=str(m.get("de", key)), detail=str(m.get("description", "")))
+        for key, m in CORRECTION_MODES.items()
+    ]
+    feedback_styles = [
+        TutorChoiceOption(id=key, label=str(f.get("de", key)), detail=str(f.get("description", "")))
+        for key, f in FEEDBACK_STYLES.items()
+    ]
+    return TutorConfigResponse(
+        characters=characters,
+        scenarios=scenario_options,
+        levels=sorted(LEVELS),
+        stretchLevels=["gentle", "clear"],
+        correctionModes=correction_modes,
+        feedbackStyles=feedback_styles,
+        defaults={
+            "character": DEFAULT_VIBE,
+            "correctionMode": DEFAULT_CORRECTION_MODE,
+            "stretch": DEFAULT_STRETCH,
+            "feedbackStyle": DEFAULT_FEEDBACK_STYLE,
+            "voiceKey": provider_default_key,
+        },
+        ttsProvider=explicit_provider,
+    )
+
+
+@app.post("/voice/tutor/prompt-preview", response_model=TutorPromptPreviewResponse)
+def tutor_prompt_preview(req: TutorPromptPreviewRequest):
+    try:
+        mode = validate_prompt_mode(req.promptMode)
+        scenario, level = validate_tutor_config(req.scenario, req.level)
+        vibe = validate_tutor_vibe(req.vibe)
+        validate_correction_mode(req.correctionMode)
+        stretch = validate_stretch(req.stretch)
+        memory_note = tutor_memory.format_note_for_prompt(vibe)
+        blocks, effective_correction = build_tutor_prompt_blocks(
+            scenario,
+            level,
+            vibe,
+            req.correctionMode,
+            stretch,
+            memory_note,
+        )
+        blocks["preparedContext"] = req.preparedContext
+        blocks["extraRuntimeInstructions"] = req.extraRuntimeInstructions
+        final_prompt = assemble_tutor_prompt(
+            blocks,
+            mode,
+            req.preparedContext,
+            req.extraRuntimeInstructions,
+            req.finalPrompt,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return TutorPromptPreviewResponse(
+        mode=mode,  # type: ignore[arg-type]
+        effectiveCorrectionMode=effective_correction,
+        blocks=TutorPromptBlocks(**blocks),
+        finalPrompt=final_prompt,
+    )
+
+
+
+# ---------------------------------------------------------------------------
+# Voice sessions - LiveKit rooms
+# ---------------------------------------------------------------------------
+
+
+class VoiceTokenRequest(BaseModel):
+    scenario: str
+    level: str
+    vibe: Optional[str] = None  # character key
+    correctionMode: Optional[str] = None  # live correction behavior
+    stretch: Optional[str] = None  # how far above level the character reaches
+    voiceProvider: Optional[str] = None  # 'cartesia' | 'inworld' | 'piper'
+    voiceKey: Optional[str] = None  # stable UI voice key or provider:id catalog key
+    voiceId: Optional[str] = None  # explicit provider voice id
+    promptMode: Literal["default", "appendContext", "custom"] = "default"
+    preparedContext: Optional[str] = None
+    extraRuntimeInstructions: Optional[str] = None
+    finalPrompt: Optional[str] = None
+
+
+class VoiceTokenResponse(BaseModel):
+    token: str
+    url: str
+    roomName: str
+
+
+def _requested_voice(req: VoiceTokenRequest) -> tuple[str, str, str]:
+    """Resolve the session voice. When VOICE_TTS_PROVIDER pins a provider,
+    a request for another provider falls back to that provider's default."""
+    provider, key, voice_id = req.voiceProvider, req.voiceKey, req.voiceId
+    if provider is not None:
+        validate_voice_provider(provider)
+    explicit = _explicit_tts_provider()
+    if explicit and (explicit == "piper" or (provider or "").strip().lower() != explicit):
+        default = next(item for item in FALLBACK_VOICE_OPTIONS if item["provider"] == explicit)
+        provider, key, voice_id = explicit, str(default["voiceKey"]), str(default["voiceId"])
+    return resolve_tutor_voice(provider, key, voice_id)
+
+
+@app.post("/voice/token", response_model=VoiceTokenResponse)
+async def voice_token(req: VoiceTokenRequest):
+    try:
+        prompt_mode = validate_prompt_mode(req.promptMode)
+        scenario, level = validate_tutor_config(req.scenario, req.level)
+        vibe = validate_tutor_vibe(req.vibe)
+        correction_mode = validate_correction_mode(req.correctionMode)
+        stretch = validate_stretch(req.stretch)
+        voice_provider, voice_key, voice_id = _requested_voice(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if prompt_mode == "custom" and not (req.finalPrompt or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="finalPrompt is required when promptMode is 'custom'",
+        )
+
+    livekit = _livekit_settings()
+    if livekit is None:
+        raise HTTPException(
+            status_code=500,
+            detail="LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be set.",
+        )
+    lk_url, lk_key, lk_secret = livekit
+
+    # This character's note from earlier sessions (None the first time).
+    memory_note = tutor_memory.format_note_for_prompt(vibe)
+    system_prompt = build_tutor_prompt(
+        scenario,
+        level,
+        vibe,
+        correction_mode,
+        stretch,
+        memory_note,
+        prompt_mode,
+        req.preparedContext,
+        req.extraRuntimeInstructions,
+        req.finalPrompt,
+    )
+    metadata = json.dumps(
+        {
+            "systemPrompt": system_prompt,
+            "initialLine": get_tutor_opener(scenario),
+            "scenario": scenario,
+            "level": level,
+            "vibe": vibe,
+            "correctionMode": correction_mode,
+            "stretch": stretch,
+            "memoryNote": memory_note,
+            "voiceProvider": voice_provider,
+            "voiceKey": voice_key,
+            "voiceId": voice_id,
+        }
+    )
+    room_name = f"tutor-{scenario}-{secrets.token_hex(4)}"
+
+    # The room is created up front so the worker finds its settings in the
+    # metadata when it is dispatched into the room.
+    async with lk_api.LiveKitAPI(lk_url, lk_key, lk_secret) as lk:
+        try:
+            await lk.room.create_room(
+                lk_api.CreateRoomRequest(
+                    name=room_name,
+                    metadata=metadata,
+                    empty_timeout=120,
+                    agents=[lk_api.RoomAgentDispatch(agent_name=AGENT_NAME)],
+                )
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"LiveKit room creation failed: {exc}")
+
+    token = (
+        lk_api.AccessToken(lk_key, lk_secret)
+        .with_identity(f"learner-{secrets.token_hex(4)}")
+        .with_grants(lk_api.VideoGrants(room_join=True, room=room_name))
+        .to_jwt()
+    )
+    return VoiceTokenResponse(token=token, url=lk_url, roomName=room_name)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8787, log_level="info")

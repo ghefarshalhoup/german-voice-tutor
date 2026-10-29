@@ -1,0 +1,10 @@
+# API server and voice worker share one environment.
+fastapi==0.136.1
+uvicorn==0.46.0
+pydantic==2.13.3
+openai>=1.59.0
+python-dotenv~=1.0
+livekit-api~=1.1
+livekit-agents[deepgram,cartesia,inworld,openai,silero]~=1.5
+piper-tts==1.4.2
+httpx==0.28.1  # FastAPI TestClient, for the tests

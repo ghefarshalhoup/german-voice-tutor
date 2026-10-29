@@ -1,0 +1,47 @@
+/* The tutor screen styles itself inline; this file only sets the page basics. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #3b2a1f;
+  background: #fffaf0;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #5ab7f2;
+  outline-offset: 3px;
+}
+
+.screen {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+/* Faint dotted paper texture behind the screen. */
+.paper {
+  background-color: #fffaf0;
+  background-image: radial-gradient(rgba(59, 42, 31, 0.05) 1px, transparent 1px);
+  background-size: 14px 14px;
+}

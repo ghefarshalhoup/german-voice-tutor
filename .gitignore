@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+.DS_Store
+.claude/
+
+# Secrets and local data
+.env
+.env.local
+backend/tutor_memory.json
+backend/tutor_memory.json.tmp
+
+# Python
+.venv/
+__pycache__/
+backend/tests/tmp*/
