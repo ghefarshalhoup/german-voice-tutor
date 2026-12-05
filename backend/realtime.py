@@ -31,18 +31,25 @@ SAVE_PHRASE_TOOL: dict[str, Any] = {
     "description": (
         "Save a German word or expression to the learner's phrase bank. Call it when the "
         "learner asks you to save, note or remember an expression, or when you suggest saving "
-        "one and the learner agrees. Save the expression itself, without quotation marks."
+        "one and the learner agrees. The phrase must be in German, word for word as the learner "
+        "named it. Never translate it into English or any other language."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "phrase": {
                 "type": "string",
-                "description": "The German word or expression exactly as it should be saved.",
+                "description": (
+                    "The German expression, word for word in German, without quotation marks. "
+                    "Example: Das kommt darauf an. Never an English translation."
+                ),
             },
             "meaning": {
                 "type": "string",
-                "description": "A short explanation of the meaning, in simple German.",
+                "description": (
+                    "A short explanation of the meaning, written in simple German "
+                    "(not English). Example: Es hängt von der Situation ab."
+                ),
             },
         },
         "required": ["phrase"],
@@ -53,7 +60,9 @@ SAVE_PHRASE_TOOL: dict[str, Any] = {
 TOOL_INSTRUCTIONS = (
     "\n\nWerkzeug: Du kannst Ausdrücke im Phrasenheft des Lernenden speichern (save_phrase). "
     "Wenn der Lernende dich bittet, einen Ausdruck zu speichern, rufe save_phrase genau einmal "
-    "auf. Sag erst dann, dass er gespeichert ist, wenn das Werkzeug ok=true zurückgibt. Gibt es "
+    "auf. Speichere den Ausdruck auf Deutsch, Wort für Wort so, wie der Lernende ihn genannt hat, "
+    "und übersetze ihn nie ins Englische. Schreib auch die Bedeutung auf einfachem Deutsch. "
+    "Sag erst dann, dass er gespeichert ist, wenn das Werkzeug ok=true zurückgibt. Gibt es "
     "einen Fehler zurück, sag ehrlich, dass das Speichern nicht geklappt hat."
 )
 

@@ -77,6 +77,16 @@ class RealtimeSessionTest(unittest.TestCase):
         self.assertEqual([t["name"] for t in session["tools"]], ["save_phrase"])
         self.assertEqual(session["tools"][0]["parameters"]["required"], ["phrase"])
 
+    def test_tool_insists_on_the_german_phrase_untranslated(self) -> None:
+        # A live test saved "That depends." for „Das kommt darauf an": the model translated it.
+        self.client.post("/voice/realtime/session", json=self.request)
+        session = self.calls[0][1]["session"]
+        tool = session["tools"][0]
+        self.assertIn("Never translate", tool["description"])
+        self.assertIn("Das kommt darauf an", tool["parameters"]["properties"]["phrase"]["description"])
+        self.assertIn("not English", tool["parameters"]["properties"]["meaning"]["description"])
+        self.assertIn("übersetze ihn nie ins Englische", session["instructions"])
+
     def test_env_overrides_model_and_voice(self) -> None:
         os.environ["REALTIME_MODEL"], os.environ["REALTIME_VOICE"] = "gpt-realtime-x", "cedar"
         try:
