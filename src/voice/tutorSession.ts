@@ -13,6 +13,8 @@
  * Everything the UI needs goes through this class: see docs/voice-session-interface.md.
  */
 
+import { AudioEventLog } from './audioDebug';
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -70,8 +72,9 @@ export interface SessionListeners {
 
 /** Session settings sent to `/voice/realtime/session`; the backend builds the prompt from them. */
 export interface SessionOptions {
-  scenario: string;
-  level: string;
+  /** Required by the original screen; a Milestone 2 call sends only mood + length. */
+  scenario?: string;
+  level?: string;
   vibe?: string;
   correctionMode?: string;
   stretch?: string;
@@ -83,6 +86,15 @@ export interface SessionOptions {
   preparedContext?: string;
   extraRuntimeInstructions?: string;
   finalPrompt?: string;
+  /** Milestone 2 call: the server builds the tutor's instructions from these enums. */
+  mood?: 'locker' | 'geduldig' | 'streng';
+  length?: 5 | 10 | 15;
+}
+
+/** Speech loudness 0..1 for each side, for a ripple that follows the voice. */
+export interface SpeechLevels {
+  partner: number;
+  you: number;
 }
 
 interface RealtimeSessionInfo {
@@ -92,6 +104,8 @@ interface RealtimeSessionInfo {
   model: string;
   voice: string;
   opener: string;
+  /** Mood calls only: a fixed note from the server, sent near the end of the call. */
+  wrapUpNote?: string | null;
 }
 
 interface TranscriptEntry extends ChatMessage {
@@ -126,6 +140,12 @@ export class TutorSession {
   private idleWaiters: Array<() => void> = [];
   private audioPlaying = false;
   private disposed = false;
+  private muted = false;
+  private wrapUpNote: string | null = null;
+  private analysers: { partner?: AnalyserNode; you?: AnalyserNode } = {};
+  private audioNodes: AudioNode[] = [];
+  private levelBuffer: Float32Array<ArrayBuffer> | null = null;
+  private readonly audioLog = new AudioEventLog();
 
   constructor(
     private readonly audioCtx: AudioContext,
@@ -170,6 +190,7 @@ export class TutorSession {
         throw new Error(`/voice/realtime/session ${response.status}: ${await response.text().catch(() => '')}`);
       }
       const session = (await response.json()) as RealtimeSessionInfo;
+      this.wrapUpNote = session.wrapUpNote ?? null;
 
       const pc = new RTCPeerConnection();
       this.pc = pc;
@@ -180,6 +201,7 @@ export class TutorSession {
       this.audioEl = audioEl;
       pc.ontrack = (event) => {
         audioEl.srcObject = event.streams[0];
+        this.analysers.partner = this.makeAnalyser(event.streams[0]);
       };
       pc.onconnectionstatechange = () => {
         if (this.disposed) return;
@@ -193,6 +215,7 @@ export class TutorSession {
       this.mic = mic;
       if (this.disposed) return this.releaseMedia();
       mic.getAudioTracks().forEach((track) => pc.addTrack(track, mic));
+      this.analysers.you = this.makeAnalyser(mic);
 
       const channel = pc.createDataChannel('oai-events');
       this.channel = channel;
@@ -222,6 +245,7 @@ export class TutorSession {
       if (this.audioCtx.state === 'suspended') await this.audioCtx.resume().catch(() => undefined);
 
       this.setStatus('ready');
+      this.audioLog.begin();
       this.emitSubtitle({ who: 'partner', text: '…' });
       this.send({
         type: 'response.create',
@@ -237,6 +261,42 @@ export class TutorSession {
       this.emitError(msg);
       throw err;
     }
+  }
+
+  /**
+   * Mute or unmute the learner: switches `enabled` on the outgoing mic track. The track keeps
+   * running, so the browser's mic indicator stays on while muted (only dispose() stops it).
+   */
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.mic?.getAudioTracks().forEach((track) => (track.enabled = !muted));
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  /**
+   * Mood calls: give the partner the server's fixed wrap-up note as a hidden system message.
+   * It does not trigger a reply by itself; the partner uses it in its next answer.
+   * Returns false when the session has no note or is not open.
+   */
+  sendWrapUpNote(): boolean {
+    if (!this.wrapUpNote || !this.isOpen()) return false;
+    this.send({
+      type: 'conversation.item.create',
+      item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: this.wrapUpNote }] },
+    });
+    this.audioLog.add('wrap_up_note.sent', this.audioPlaying);
+    return true;
+  }
+
+  /** Current loudness of both sides (0..1). Cheap; meant to be read every animation frame. */
+  getLevels(): SpeechLevels {
+    return {
+      partner: this.levelOf(this.analysers.partner),
+      you: this.muted ? 0 : this.levelOf(this.analysers.you),
+    };
   }
 
   /** Mute the learner, ask the partner to say goodbye out loud, and wait until it has finished. */
@@ -277,7 +337,16 @@ export class TutorSession {
     this.releaseMedia();
     this.pc?.close();
     this.pc = null;
+    this.audioNodes.splice(0).forEach((node) => {
+      try {
+        node.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    });
+    this.analysers = {};
     if (this.audioEl) {
+      this.audioEl.pause();
       this.audioEl.srcObject = null;
       this.audioEl.remove();
       this.audioEl = null;
@@ -299,11 +368,13 @@ export class TutorSession {
     }
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
+        this.audioLog.add('speech_started', this.audioPlaying, event.item_id);
         // Hold the learner's place in the transcript; the text arrives a little later.
         if (event.item_id) this.placeholder('user', event.item_id);
         this.setStatus('listening');
         break;
       case 'input_audio_buffer.speech_stopped':
+        this.audioLog.add('speech_stopped', this.audioPlaying, event.item_id);
         this.setStatus('thinking');
         break;
 
@@ -319,6 +390,7 @@ export class TutorSession {
         break;
 
       case 'response.created':
+        this.audioLog.add('response.started', this.audioPlaying, event.response?.id);
         this.responseActive = true;
         break;
       case 'response.output_audio_transcript.delta': {
@@ -337,11 +409,16 @@ export class TutorSession {
         break;
 
       case 'output_audio_buffer.started':
+        this.audioLog.add('tutor_audio.started', this.audioPlaying);
         this.audioPlaying = true;
         if (this.status !== 'listening') this.setStatus('speaking');
         break;
       case 'output_audio_buffer.stopped':
       case 'output_audio_buffer.cleared': // the learner interrupted
+        this.audioLog.add(
+          event.type === 'output_audio_buffer.cleared' ? 'tutor_audio.cleared (interrupted)' : 'tutor_audio.stopped',
+          this.audioPlaying,
+        );
         this.audioPlaying = false;
         if (this.status === 'speaking') this.setStatus('ready');
         break;
@@ -351,6 +428,12 @@ export class TutorSession {
         break;
 
       case 'response.done': {
+        const outcome = event.response?.status ?? 'unknown';
+        this.audioLog.add(
+          outcome === 'cancelled' ? 'response.cancelled' : 'response.done',
+          this.audioPlaying,
+          outcome === 'cancelled' ? event.response?.status_details?.reason : outcome,
+        );
         this.responseActive = false;
         const output: any[] = event.response?.output ?? [];
         // Fallback: a completed function call we did not see as its own event.
@@ -480,6 +563,33 @@ export class TutorSession {
         resolve();
       });
     });
+  }
+
+  /** An analyser on a stream, for levels only: it is not connected to the speakers. */
+  private makeAnalyser(stream: MediaStream): AnalyserNode | undefined {
+    try {
+      const source = this.audioCtx.createMediaStreamSource(stream);
+      const analyser = this.audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.6;
+      source.connect(analyser);
+      this.audioNodes.push(source, analyser);
+      return analyser;
+    } catch {
+      return undefined; // levels are cosmetic; never fail a call over them
+    }
+  }
+
+  private levelOf(analyser: AnalyserNode | undefined): number {
+    if (!analyser) return 0;
+    if (!this.levelBuffer || this.levelBuffer.length !== analyser.fftSize) {
+      this.levelBuffer = new Float32Array(analyser.fftSize);
+    }
+    analyser.getFloatTimeDomainData(this.levelBuffer);
+    let sum = 0;
+    for (let i = 0; i < this.levelBuffer.length; i += 1) sum += this.levelBuffer[i] * this.levelBuffer[i];
+    const rms = Math.sqrt(sum / this.levelBuffer.length);
+    return Math.min(1, rms * 6); // speech RMS sits around 0.02–0.15
   }
 
   private isOpen(): boolean {

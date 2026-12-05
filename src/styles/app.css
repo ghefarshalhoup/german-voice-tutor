@@ -437,7 +437,7 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: var(--color-orb);
+  background: var(--color-orb-ring);
   will-change: transform, opacity;
 }
 
@@ -610,6 +610,7 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface-soft);
+  font-family: var(--font-sans);
   font-size: var(--text-small);
   white-space: pre-wrap;
 }
@@ -642,4 +643,9 @@
   .er-controls {
     gap: var(--space-5);
   }
+}
+
+/* Room for the ripple (it grows to about 1.9× the orb) so it never covers the status line. */
+.er-call .er-orb {
+  margin: var(--space-6) 0 var(--space-5);
 }

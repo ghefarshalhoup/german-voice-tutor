@@ -14,6 +14,7 @@
   --color-surface-soft: #f6f2eb;     /* pale buttons, composer, round call buttons */
   --color-surface-tint: #f2e6de;     /* my chat bubble */
   --color-orb: #f2e0d7;              /* pale terracotta circle */
+  --color-orb-ring: #e9c9bb;         /* the ripple around it while someone speaks */
   --color-hairline: #e1d8cc;
 
   /* Colour: text */
