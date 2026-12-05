@@ -120,7 +120,7 @@ function ChatConversation({ topic, onBack }: { topic: Topic; onBack: () => void 
   const topicLabel = TOPICS.find((t) => t.id === topic)?.label;
 
   return (
-    <Card className="er-chat" label={`Chat: ${topicLabel}`}>
+    <Card className="er-chat er-card--wide" label={`Chat: ${topicLabel}`}>
       <div className="er-card__head">
         <h1 className="er-title">Chat</h1>
         <BackLink onClick={onBack} label="Thema wechseln" />
@@ -129,8 +129,11 @@ function ChatConversation({ topic, onBack }: { topic: Topic; onBack: () => void 
       <div className="er-messages" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch">
         {lines.map((line) =>
           line.role === 'user' ? (
-            <div key={line.id} style={{ display: 'contents' }}>
-              <div className="er-msg er-msg--me">{line.content}</div>
+            <div key={line.id} className="er-line er-line--me">
+              <span className="er-line__who">Du</span>
+              <div className="er-msg er-msg--me" lang="de">
+                {line.content}
+              </div>
               {line.failed && (
                 <div className="er-msg__retry">
                   <span>Nicht gesendet.</span>
@@ -141,16 +144,22 @@ function ChatConversation({ topic, onBack }: { topic: Topic; onBack: () => void 
               )}
             </div>
           ) : (
-            <div key={line.id} className="er-msg er-msg--coach" lang="de">
-              {line.content}
+            <div key={line.id} className="er-line er-line--coach">
+              <span className="er-line__who">Coach</span>
+              <div className="er-msg er-msg--coach" lang="de">
+                {line.content}
+              </div>
             </div>
           ),
         )}
         {pending && (
-          <div className="er-typing" role="status" aria-label="Der Coach schreibt">
-            <span />
-            <span />
-            <span />
+          <div className="er-line er-line--coach">
+            <span className="er-line__who">Coach</span>
+            <div className="er-typing" role="status" aria-label="Der Coach schreibt">
+              <span />
+              <span />
+              <span />
+            </div>
           </div>
         )}
       </div>
@@ -172,7 +181,7 @@ function ChatConversation({ topic, onBack }: { topic: Topic; onBack: () => void 
           lang="de"
         />
         <button type="submit" className="er-link" disabled={pending || !draft.trim()}>
-          Senden
+          Senden <span aria-hidden="true">→</span>
         </button>
       </form>
     </Card>

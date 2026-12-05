@@ -64,8 +64,13 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
   }, [mood, length, messages, attempt]);
 
   return (
-    <Card label="Rückblick">
-      <h1 className="er-title">Rückblick</h1>
+    <Card className="er-card--wide" label="Rückblick">
+      <div className="er-card__head">
+        <h1 className="er-title">Rückblick</h1>
+        <span className="er-muted">
+          {mood.charAt(0).toUpperCase() + mood.slice(1)} · {length} Min
+        </span>
+      </div>
 
       <div className="er-grow" aria-live="polite">
         {load.state === 'loading' && <p className="er-muted">Ich lese dein Gespräch …</p>}
@@ -85,6 +90,11 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
 
         {load.state === 'ready' && !load.data.tooShort && (
           <>
+            {load.data.corrections.length > 0 && (
+              <p className="er-muted" style={{ marginTop: 0, marginBottom: 'var(--space-5)' }}>
+                Nur Vorschläge: Die Transkription kann deine Fehler glätten oder falsch hören.
+              </p>
+            )}
             {load.data.corrections.length === 0 ? (
               <p className="er-lead">Keine Korrekturen. Gut gemacht!</p>
             ) : (
@@ -95,16 +105,15 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
                       <dt>Du sagtest</dt>
                       <dd lang="de">„{c.said}“</dd>
                       <dt>Vorschlag</dt>
-                      <dd lang="de">„{c.better}“</dd>
+                      <dd lang="de" className="er-correction__better">
+                        „{c.better}“
+                      </dd>
                       {c.why && <dd className="er-correction__why">{c.why}</dd>}
                     </dl>
                   </li>
                 ))}
               </ul>
             )}
-            <p className="er-muted" style={{ marginTop: 'var(--space-4)', marginBottom: 0 }}>
-              Nur Vorschläge: Die Transkription kann deine Fehler glätten oder falsch hören.
-            </p>
           </>
         )}
       </div>
@@ -115,27 +124,37 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
         </pre>
       )}
 
-      <div className="er-actions">
-        <Button onClick={onNewCall}>Neues Gespräch</Button>
-        <button
-          type="button"
-          className="er-link"
-          aria-expanded={showTranscript}
-          onClick={() => setShowTranscript((on) => !on)}
-        >
-          {showTranscript ? 'Transkript ausblenden' : 'Transkript anzeigen'}
-        </button>
-        <button
-          type="button"
-          className="er-link"
-          disabled={!hasTranscript}
-          onClick={() => downloadTranscript(messages, mood, length)}
-        >
-          Transkript herunterladen
-        </button>
-        <button type="button" className="er-link er-back" onClick={() => navigate('home')}>
-          Startseite
-        </button>
+      <div className="er-footer">
+        <div className="er-footer__tools">
+          <button
+            type="button"
+            className="er-link"
+            aria-expanded={showTranscript}
+            onClick={() => setShowTranscript((on) => !on)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M5 4h10l4 4v12H5z M14 4v5h5 M8 13h8 M8 16h6" />
+            </svg>
+            {showTranscript ? 'Transkript ausblenden' : 'Transkript'}
+          </button>
+          <button
+            type="button"
+            className="er-link"
+            disabled={!hasTranscript}
+            onClick={() => downloadTranscript(messages, mood, length)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M12 4v11 M7 10l5 5 5-5 M5 20h14" />
+            </svg>
+            Herunterladen
+          </button>
+        </div>
+        <div className="er-footer__go">
+          <button type="button" className="er-link er-back" onClick={() => navigate('home')}>
+            Startseite
+          </button>
+          <Button onClick={onNewCall}>Neues Gespräch</Button>
+        </div>
       </div>
     </Card>
   );

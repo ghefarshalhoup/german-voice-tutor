@@ -21,7 +21,7 @@ interface Props<T extends string> {
   label: string;
 }
 
-const ROW = 44; // px between rows
+const ROW = 56; // px between rows
 const DRAG_STEP = 28; // px of drag per step
 const WHEEL_COOLDOWN_MS = 180;
 

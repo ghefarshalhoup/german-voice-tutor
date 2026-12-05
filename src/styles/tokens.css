@@ -38,12 +38,15 @@
   --font-serif: 'EB Garamond', Georgia, 'Times New Roman', serif;
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --text-display: 36px;   /* wordmark */
-  --text-title: 29px;     /* screen titles (Figma: 29px) */
-  --text-lead: 22px;      /* serif sentences, status line */
-  --text-body: 16px;
-  --text-small: 14px;
+  /* Milestone 3 (direction A, Papier): type grows with the screen so the widgets do not look small on big monitors. */
+  --text-display: clamp(44px, 1.6rem + 2.4vw, 72px);  /* wordmark */
+  --text-title: clamp(32px, 1.2rem + 1.4vw, 48px);    /* screen titles */
+  --text-lead: clamp(22px, 0.9rem + 0.9vw, 30px);     /* serif sentences, status line */
+  --text-message: clamp(20px, 0.8rem + 0.7vw, 25px);  /* coach lines, corrections, captions */
+  --text-body: 17px;
+  --text-small: 15px;
   --text-caption: 12px;
+  --tracking-label: 0.14em; /* small uppercase labels */
 
   --leading-tight: 1.15;
   --leading-body: 1.5;
@@ -67,10 +70,13 @@
   --radius-pill: 9999px;
 
   /* Sizes */
-  --control-height: 40px;
-  --call-button-size: 52px;
-  --orb-size: 96px;
-  --card-width: 520px;
+  --control-height: 48px;
+  --call-button-size: 64px;
+  --orb-size: clamp(112px, 7vw + 40px, 150px);
+  --card-width: 760px;        /* Home, Stimme start, call */
+  --card-width-wide: 980px;   /* Chat and Rückblick: reading screens */
+  --card-padding: clamp(24px, 3.2vw, 64px);
+  --page-padding: clamp(16px, 3vw, 48px);
 
   /* Focus ring */
   --focus-ring: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-focus);
