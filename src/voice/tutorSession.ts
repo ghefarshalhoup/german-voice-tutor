@@ -1,20 +1,17 @@
 /**
- * One live voice session with the German conversation partner.
+ * One live voice session with the German conversation partner, on OpenAI Realtime.
  *
- * The browser joins a LiveKit room created by the backend (`/voice/token`)
- * and keeps the microphone open. The Python worker in the same room does
- * speech-to-text, the LLM turn and text-to-speech; LiveKit's transcription
- * events give us the text of both sides for the on-screen transcript.
+ *   1. POST /voice/realtime/session  -> FastAPI builds the character prompt and returns a
+ *      short-lived client secret (the server's API key never reaches the browser).
+ *   2. The browser opens a WebRTC call straight to OpenAI: the microphone goes up, the
+ *      partner's voice comes back as a remote audio track, and JSON events flow over the
+ *      "oai-events" data channel (captions, turn-taking, tool calls).
+ *   3. When the model calls `save_phrase`, the browser sends it to FastAPI, which stores it
+ *      (idempotent per call id). Only after the write succeeds does the model get ok=true,
+ *      so it confirms out loud only what was really saved.
+ *
+ * Everything the UI needs goes through this class: see docs/voice-session-interface.md.
  */
-
-import {
-  Room,
-  RoomEvent,
-  Track,
-  type Participant,
-  type RemoteTrack,
-  type TranscriptionSegment,
-} from 'livekit-client';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -36,19 +33,49 @@ export interface SubtitleEvent {
   partial?: boolean;
 }
 
+export interface SavedPhrase {
+  id: number;
+  phrase: string;
+  meaning: string;
+  character: string;
+  createdAt: string;
+}
+
+/** A tool call that the backend applied successfully. */
+export interface ToolResultEvent {
+  tool: 'save_phrase';
+  callId: string;
+  /** 'saved': a new row. 'already_saved': the phrase was in the bank already. */
+  status: 'saved' | 'already_saved';
+  /** True when the backend had applied this call id before (a retry); nothing new was written. */
+  replayed: boolean;
+  phrase: SavedPhrase;
+}
+
+/** One stream with everything a widget may want; see subscribeEvents(). */
+export type SessionEvent =
+  | { type: 'status'; status: ConversationStatus; detail?: string }
+  | { type: 'subtitle'; subtitle: SubtitleEvent }
+  | { type: 'messages'; messages: ReadonlyArray<ChatMessage> }
+  | { type: 'toolResult'; result: ToolResultEvent }
+  | { type: 'toolError'; tool: string; callId: string; error: string }
+  | { type: 'error'; error: string };
+
 export interface SessionListeners {
   onStatus?: (status: ConversationStatus, detail?: string) => void;
   onSubtitle?: (sub: SubtitleEvent) => void;
   onError?: (err: string) => void;
+  onToolResult?: (result: ToolResultEvent) => void;
 }
 
-/** Session settings sent to `/voice/token`; the backend builds the prompt from them. */
+/** Session settings sent to `/voice/realtime/session`; the backend builds the prompt from them. */
 export interface SessionOptions {
   scenario: string;
   level: string;
   vibe?: string;
   correctionMode?: string;
   stretch?: string;
+  /** Kept for the legacy LiveKit pipeline; Realtime speaks with one configured voice. */
   voiceProvider?: 'cartesia' | 'inworld' | 'piper';
   voiceKey?: string;
   voiceId?: string;
@@ -58,23 +85,47 @@ export interface SessionOptions {
   finalPrompt?: string;
 }
 
-interface VoiceTokenResponse {
-  token: string;
-  url: string;
-  roomName: string;
+interface RealtimeSessionInfo {
+  clientSecret: string;
+  expiresAt?: number | null;
+  callsUrl: string;
+  model: string;
+  voice: string;
+  opener: string;
 }
 
-const FAREWELL_TIMEOUT_MS = 7000;
-const AUDIO_TAIL_MS = 800;
+interface TranscriptEntry extends ChatMessage {
+  itemId?: string;
+}
+
+type ServerEvent = { type: string; [key: string]: any };
+
+const CONNECT_TIMEOUT_MS = 15000;
+const FAREWELL_TIMEOUT_MS = 8000;
+const AUDIO_TAIL_MS = 600;
+const TOOL_WRITE_ATTEMPTS = 2;
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export class TutorSession {
-  private room: Room | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private channel: RTCDataChannel | null = null;
+  private mic: MediaStream | null = null;
+  private audioEl: HTMLAudioElement | null = null;
+
   private status: ConversationStatus = 'uninitialized';
-  private messages: ChatMessage[] = [];
+  private transcript: TranscriptEntry[] = [];
   private subscribers = new Set<(msgs: ReadonlyArray<ChatMessage>) => void>();
-  private audioElements: HTMLMediaElement[] = [];
+  private eventSubscribers = new Set<(event: SessionEvent) => void>();
+
+  private assistantDrafts = new Map<string, string>();
+  private userDrafts = new Map<string, string>();
+  private handledCalls = new Set<string>();
+  private responseActive = false;
+  private idleWaiters: Array<() => void> = [];
+  private audioPlaying = false;
+  private disposed = false;
 
   constructor(
     private readonly audioCtx: AudioContext,
@@ -83,7 +134,11 @@ export class TutorSession {
   ) {}
 
   getMessages(): ReadonlyArray<ChatMessage> {
-    return [...this.messages];
+    return this.transcript.map(({ role, content }) => ({ role, content }));
+  }
+
+  getStatus(): ConversationStatus {
+    return this.status;
   }
 
   subscribeMessages(fn: (msgs: ReadonlyArray<ChatMessage>) => void): () => void {
@@ -93,120 +148,376 @@ export class TutorSession {
     };
   }
 
-  /** Create the room, connect, and open the microphone. */
+  /** Every session event (status, captions, messages, tool results, errors). Returns unsubscribe. */
+  subscribeEvents(fn: (event: SessionEvent) => void): () => void {
+    this.eventSubscribers.add(fn);
+    return () => {
+      this.eventSubscribers.delete(fn);
+    };
+  }
+
+  /** Get a client secret, open the microphone, connect over WebRTC, and let the partner greet. */
   async init(): Promise<void> {
     if (this.status !== 'uninitialized') return;
     this.setStatus('loading');
     try {
-      const response = await fetch('/voice/token', {
+      const response = await fetch('/voice/realtime/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(this.options),
       });
       if (!response.ok) {
-        throw new Error(`/voice/token ${response.status}: ${await response.text().catch(() => '')}`);
+        throw new Error(`/voice/realtime/session ${response.status}: ${await response.text().catch(() => '')}`);
       }
-      const { url, token } = (await response.json()) as VoiceTokenResponse;
+      const session = (await response.json()) as RealtimeSessionInfo;
 
-      const room = new Room({ adaptiveStream: true, dynacast: true });
-      this.listen(room);
-      await room.connect(url, token);
-      this.room = room;
+      const pc = new RTCPeerConnection();
+      this.pc = pc;
+      const audioEl = document.createElement('audio');
+      audioEl.autoplay = true;
+      audioEl.style.display = 'none';
+      document.body.appendChild(audioEl);
+      this.audioEl = audioEl;
+      pc.ontrack = (event) => {
+        audioEl.srcObject = event.streams[0];
+      };
+      pc.onconnectionstatechange = () => {
+        if (this.disposed) return;
+        // 'disconnected' can recover on its own; 'failed' cannot.
+        if (pc.connectionState === 'failed') this.fail('The connection to OpenAI failed.');
+      };
+
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      this.mic = mic;
+      if (this.disposed) return this.releaseMedia();
+      mic.getAudioTracks().forEach((track) => pc.addTrack(track, mic));
+
+      const channel = pc.createDataChannel('oai-events');
+      this.channel = channel;
+      channel.onmessage = (event) => this.onServerEvent(event.data);
+      const opened = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('Timed out connecting to OpenAI.')), CONNECT_TIMEOUT_MS);
+        channel.onopen = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+      });
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const answer = await fetch(session.callsUrl, {
+        method: 'POST',
+        body: offer.sdp,
+        headers: { Authorization: `Bearer ${session.clientSecret}`, 'Content-Type': 'application/sdp' },
+      });
+      if (!answer.ok) {
+        throw new Error(`OpenAI Realtime call ${answer.status}: ${await answer.text().catch(() => '')}`);
+      }
+      await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
+      await opened;
 
       // Created on a click, but resume anyway in case the browser suspended it.
       if (this.audioCtx.state === 'suspended') await this.audioCtx.resume().catch(() => undefined);
 
-      await room.localParticipant.setMicrophoneEnabled(true);
       this.setStatus('ready');
-      this.listeners.onSubtitle?.({ who: 'partner', text: '…' });
+      this.emitSubtitle({ who: 'partner', text: '…' });
+      this.send({
+        type: 'response.create',
+        response: {
+          instructions:
+            `Sag diesen Eröffnungssatz natürlich auf Deutsch: "${session.opener}" ` +
+            'Sage nur diesen Satz, ohne Markdown und ohne Regieanweisungen.',
+        },
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorText(err);
       this.setStatus('error', msg);
-      this.listeners.onError?.(msg);
+      this.emitError(msg);
       throw err;
     }
   }
 
-  /** Ask the partner to say goodbye out loud, and wait until it has finished speaking. */
+  /** Mute the learner, ask the partner to say goodbye out loud, and wait until it has finished. */
   async sayFarewell(): Promise<void> {
-    const room = this.room;
-    if (!room || room.state !== 'connected') return;
+    if (!this.isOpen()) return;
+    this.mic?.getAudioTracks().forEach((track) => (track.enabled = false));
+    await this.waitForIdle(3000);
+    if (!this.isOpen()) return;
 
-    // Mute first so the goodbye doesn't trigger another reply.
-    await room.localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
-
-    const agent = Array.from(room.remoteParticipants.values())[0];
-    if (!agent) return;
-    await room.localParticipant.performRpc({
-      destinationIdentity: agent.identity,
-      method: 'farewell',
-      payload: '',
-    });
-
-    const deadline = Date.now() + FAREWELL_TIMEOUT_MS;
     let started = false;
-    while (Date.now() < deadline) {
-      if (this.status === 'speaking') started = true;
+    this.send({
+      type: 'response.create',
+      response: {
+        tool_choice: 'none',
+        instructions:
+          'Der Lernende beendet jetzt das Gespräch. Verabschiede dich in einem kurzen, ' +
+          'natürlichen Satz auf Deutsch, passend zu deiner Rolle.',
+      },
+    });
+    const deadline = Date.now() + FAREWELL_TIMEOUT_MS;
+    while (Date.now() < deadline && this.isOpen()) {
+      if (this.audioPlaying || this.responseActive) started = true;
       else if (started) break;
       await sleep(100);
     }
-    // The audio lags the final transcript slightly; let the last word play out.
     await sleep(AUDIO_TAIL_MS);
   }
 
+  /** Close the call and release the microphone. Safe to call more than once. */
   dispose(): void {
-    this.room?.disconnect();
-    this.room = null;
-    this.audioElements.forEach((el) => el.remove());
-    this.audioElements = [];
+    this.disposed = true;
+    try {
+      this.channel?.close();
+    } catch {
+      /* already closed */
+    }
+    this.channel = null;
+    this.releaseMedia();
+    this.pc?.close();
+    this.pc = null;
+    if (this.audioEl) {
+      this.audioEl.srcObject = null;
+      this.audioEl.remove();
+      this.audioEl = null;
+    }
+    this.idleWaiters.splice(0).forEach((resolve) => resolve());
     this.setStatus('uninitialized');
   }
 
-  private listen(room: Room): void {
-    room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-      if (track.kind !== Track.Kind.Audio) return;
-      const el = track.attach();
-      el.style.display = 'none';
-      document.body.appendChild(el);
-      this.audioElements.push(el);
-    });
+  // ---------------------------------------------------------------------------
+  // Server events
+  // ---------------------------------------------------------------------------
 
-    room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-      track.detach().forEach((el) => {
-        el.remove();
-        this.audioElements = this.audioElements.filter((known) => known !== el);
-      });
-    });
-
-    room.on(RoomEvent.TranscriptionReceived, (segments: TranscriptionSegment[], participant?: Participant) => {
-      const who = participant?.identity === room.localParticipant.identity ? 'you' : 'partner';
-      segments.forEach((segment) => this.onTranscript(who, segment));
-    });
-
-    room.on(RoomEvent.Disconnected, () => this.setStatus('uninitialized'));
-  }
-
-  private onTranscript(who: SubtitleEvent['who'], segment: TranscriptionSegment): void {
-    const text = segment.text.trim();
-    if (!text) return;
-
-    if (!segment.final) {
-      this.listeners.onSubtitle?.({ who, text, partial: true });
-      const live = who === 'you' ? 'listening' : 'speaking';
-      if (this.status !== live) this.setStatus(live);
+  private onServerEvent(raw: string): void {
+    let event: ServerEvent;
+    try {
+      event = JSON.parse(raw);
+    } catch {
       return;
     }
+    switch (event.type) {
+      case 'input_audio_buffer.speech_started':
+        // Hold the learner's place in the transcript; the text arrives a little later.
+        if (event.item_id) this.placeholder('user', event.item_id);
+        this.setStatus('listening');
+        break;
+      case 'input_audio_buffer.speech_stopped':
+        this.setStatus('thinking');
+        break;
 
-    this.listeners.onSubtitle?.({ who, text });
-    this.messages.push({ role: who === 'you' ? 'user' : 'assistant', content: text });
+      case 'conversation.item.input_audio_transcription.delta': {
+        const text = (this.userDrafts.get(event.item_id) ?? '') + (event.delta ?? '');
+        this.userDrafts.set(event.item_id, text);
+        if (text.trim()) this.emitSubtitle({ who: 'you', text: text.trim(), partial: true });
+        break;
+      }
+      case 'conversation.item.input_audio_transcription.completed':
+        this.userDrafts.delete(event.item_id);
+        this.finalize('user', event.item_id, event.transcript ?? '');
+        break;
+
+      case 'response.created':
+        this.responseActive = true;
+        break;
+      case 'response.output_audio_transcript.delta': {
+        // Take the partner's place in the transcript at the first word, so a reply that the
+        // learner interrupts still sits before the learner's next turn.
+        if (event.item_id) this.placeholder('assistant', event.item_id);
+        const text = (this.assistantDrafts.get(event.item_id) ?? '') + (event.delta ?? '');
+        this.assistantDrafts.set(event.item_id, text);
+        if (text.trim()) this.emitSubtitle({ who: 'partner', text: text.trim(), partial: true });
+        if (this.status !== 'speaking' && this.status !== 'listening') this.setStatus('speaking');
+        break;
+      }
+      case 'response.output_audio_transcript.done':
+        this.assistantDrafts.delete(event.item_id);
+        this.finalize('assistant', event.item_id, event.transcript ?? '');
+        break;
+
+      case 'output_audio_buffer.started':
+        this.audioPlaying = true;
+        if (this.status !== 'listening') this.setStatus('speaking');
+        break;
+      case 'output_audio_buffer.stopped':
+      case 'output_audio_buffer.cleared': // the learner interrupted
+        this.audioPlaying = false;
+        if (this.status === 'speaking') this.setStatus('ready');
+        break;
+
+      case 'response.function_call_arguments.done':
+        void this.handleToolCall(event.name, event.call_id, event.arguments);
+        break;
+
+      case 'response.done': {
+        this.responseActive = false;
+        const output: any[] = event.response?.output ?? [];
+        // Fallback: a completed function call we did not see as its own event.
+        output
+          .filter((item) => item?.type === 'function_call' && item.status === 'completed')
+          .forEach((item) => void this.handleToolCall(item.name, item.call_id, item.arguments));
+        // An interrupted reply never gets its transcript.done: keep what was said so far.
+        this.assistantDrafts.forEach((text, itemId) => this.finalize('assistant', itemId, text));
+        this.assistantDrafts.clear();
+        if (!this.audioPlaying && (this.status === 'speaking' || this.status === 'thinking')) {
+          this.setStatus('ready');
+        }
+        this.idleWaiters.splice(0).forEach((resolve) => resolve());
+        break;
+      }
+
+      case 'error': {
+        const msg = event.error?.message ?? 'Realtime error';
+        // A response.create that raced an active response is harmless; anything else is shown.
+        if (event.error?.code !== 'conversation_already_has_active_response') this.emitError(msg);
+        break;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tools
+  // ---------------------------------------------------------------------------
+
+  private async handleToolCall(name: string, callId: string, argsJson: string): Promise<void> {
+    if (!callId || this.handledCalls.has(callId)) return;
+    this.handledCalls.add(callId);
+
+    if (name !== 'save_phrase') {
+      return this.returnToolOutput(callId, { ok: false, error: `Unknown tool: ${name}` });
+    }
+    let args: { phrase?: string; meaning?: string };
+    try {
+      args = JSON.parse(argsJson || '{}');
+    } catch {
+      return this.returnToolOutput(callId, { ok: false, error: 'Arguments were not valid JSON.' });
+    }
+
+    try {
+      const result = await this.writePhrase(callId, args.phrase ?? '', args.meaning ?? '');
+      const toolResult: ToolResultEvent = { tool: 'save_phrase', callId, ...result };
+      this.listeners.onToolResult?.(toolResult);
+      this.emit({ type: 'toolResult', result: toolResult });
+      await this.returnToolOutput(callId, {
+        ok: true,
+        status: result.status,
+        phrase: result.phrase.phrase,
+      });
+    } catch (err) {
+      const msg = errorText(err);
+      this.emit({ type: 'toolError', tool: name, callId, error: msg });
+      await this.returnToolOutput(callId, { ok: false, error: msg });
+    }
+  }
+
+  /** POST the write; a network failure is retried with the same call id (the backend dedupes). */
+  private async writePhrase(
+    callId: string,
+    phrase: string,
+    meaning: string,
+  ): Promise<Omit<ToolResultEvent, 'tool' | 'callId'>> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= TOOL_WRITE_ATTEMPTS; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch('/voice/tools/save_phrase', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ callId, phrase, meaning, character: this.options.vibe ?? '' }),
+        });
+      } catch (err) {
+        lastError = err; // network: safe to retry, the write is idempotent
+        continue;
+      }
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`save_phrase ${response.status}: ${detail}`);
+      }
+      const body = await response.json();
+      return { status: body.status, replayed: body.replayed, phrase: body.phrase };
+    }
+    throw new Error(`save_phrase failed: ${errorText(lastError)}`);
+  }
+
+  /** Give the model the tool's result, then let it speak again (after its current response ends). */
+  private async returnToolOutput(callId: string, output: Record<string, unknown>): Promise<void> {
+    if (!this.isOpen()) return;
+    this.send({
+      type: 'conversation.item.create',
+      item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(output) },
+    });
+    await this.waitForIdle(5000);
+    if (this.isOpen()) this.send({ type: 'response.create' });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
+  private placeholder(role: ChatMessage['role'], itemId: string): void {
+    if (this.transcript.some((entry) => entry.itemId === itemId)) return;
+    this.transcript.push({ role, content: '', itemId });
+  }
+
+  private finalize(role: ChatMessage['role'], itemId: string | undefined, text: string): void {
+    const content = text.trim();
+    const existing = itemId ? this.transcript.find((entry) => entry.itemId === itemId) : undefined;
+    if (existing) existing.content = content;
+    else if (content) this.transcript.push({ role, content, itemId });
+    if (content) this.emitSubtitle({ who: role === 'user' ? 'you' : 'partner', text: content });
     const snapshot = this.getMessages();
     this.subscribers.forEach((fn) => fn(snapshot));
-    // After the learner finishes, the partner is working on a reply.
-    this.setStatus(who === 'you' ? 'thinking' : 'ready');
+    this.emit({ type: 'messages', messages: snapshot });
+  }
+
+  private waitForIdle(timeoutMs: number): Promise<void> {
+    if (!this.responseActive) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(resolve, timeoutMs);
+      this.idleWaiters.push(() => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  private isOpen(): boolean {
+    return !this.disposed && this.channel?.readyState === 'open';
+  }
+
+  private send(event: Record<string, unknown>): void {
+    if (this.isOpen()) this.channel!.send(JSON.stringify(event));
+  }
+
+  private releaseMedia(): void {
+    this.mic?.getTracks().forEach((track) => track.stop());
+    this.mic = null;
+    this.pc?.getSenders().forEach((sender) => sender.track?.stop());
+  }
+
+  private fail(msg: string): void {
+    this.setStatus('error', msg);
+    this.emitError(msg);
+  }
+
+  private emitSubtitle(sub: SubtitleEvent): void {
+    this.listeners.onSubtitle?.(sub);
+    this.emit({ type: 'subtitle', subtitle: sub });
+  }
+
+  private emitError(msg: string): void {
+    this.listeners.onError?.(msg);
+    this.emit({ type: 'error', error: msg });
+  }
+
+  private emit(event: SessionEvent): void {
+    this.eventSubscribers.forEach((fn) => fn(event));
   }
 
   private setStatus(status: ConversationStatus, detail?: string): void {
     this.status = status;
     this.listeners.onStatus?.(status, detail);
+    this.emit({ type: 'status', status, detail });
   }
 }

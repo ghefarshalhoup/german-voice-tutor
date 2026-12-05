@@ -1,0 +1,127 @@
+"""OpenAI Realtime sessions: the browser talks to the model directly over WebRTC.
+
+The server's only jobs here are to build the session (character prompt, voice, tools)
+and to exchange the server's OPENAI_API_KEY for a short-lived client secret that the
+browser uses to open the WebRTC call. The real key never reaches the browser.
+
+    browser ── POST /voice/realtime/session ──> FastAPI ── POST /v1/realtime/client_secrets ──> OpenAI
+    browser <── { clientSecret, model, voice } ──┘
+    browser ── SDP offer + clientSecret ──> https://api.openai.com/v1/realtime/calls (WebRTC)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from typing import Any, Callable
+
+CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
+CALLS_URL = "https://api.openai.com/v1/realtime/calls"
+
+DEFAULT_MODEL = "gpt-realtime"
+DEFAULT_VOICE = "marin"
+DEFAULT_TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
+REQUEST_TIMEOUT_S = 15.0
+
+SAVE_PHRASE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "name": "save_phrase",
+    "description": (
+        "Save a German word or expression to the learner's phrase bank. Call it when the "
+        "learner asks you to save, note or remember an expression, or when you suggest saving "
+        "one and the learner agrees. Save the expression itself, without quotation marks."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "phrase": {
+                "type": "string",
+                "description": "The German word or expression exactly as it should be saved.",
+            },
+            "meaning": {
+                "type": "string",
+                "description": "A short explanation of the meaning, in simple German.",
+            },
+        },
+        "required": ["phrase"],
+        "additionalProperties": False,
+    },
+}
+
+TOOL_INSTRUCTIONS = (
+    "\n\nWerkzeug: Du kannst Ausdrücke im Phrasenheft des Lernenden speichern (save_phrase). "
+    "Wenn der Lernende dich bittet, einen Ausdruck zu speichern, rufe save_phrase genau einmal "
+    "auf. Sag erst dann, dass er gespeichert ist, wenn das Werkzeug ok=true zurückgibt. Gibt es "
+    "einen Fehler zurück, sag ehrlich, dass das Speichern nicht geklappt hat."
+)
+
+
+class RealtimeError(RuntimeError):
+    """The client secret could not be created."""
+
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.status = status
+
+
+def settings() -> dict[str, str]:
+    return {
+        "model": os.environ.get("REALTIME_MODEL") or DEFAULT_MODEL,
+        "voice": os.environ.get("REALTIME_VOICE") or DEFAULT_VOICE,
+        "transcribeModel": os.environ.get("REALTIME_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL,
+    }
+
+
+def build_session(instructions: str, *, model: str, voice: str, transcribe_model: str) -> dict[str, Any]:
+    """The session config sent with the client-secret request (and so fixed for the call)."""
+    return {
+        "type": "realtime",
+        "model": model,
+        "instructions": instructions + TOOL_INSTRUCTIONS,
+        "audio": {
+            "input": {
+                # Captions of the learner's speech; the model itself listens to the audio.
+                "transcription": {"model": transcribe_model, "language": "de"},
+                # Server-side voice activity detection: the learner can interrupt the reply.
+                "turn_detection": {"type": "server_vad"},
+            },
+            "output": {"voice": voice},
+        },
+        "tools": [SAVE_PHRASE_TOOL],
+        "tool_choice": "auto",
+    }
+
+
+def _post_json(url: str, body: dict[str, Any], api_key: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise RealtimeError(f"OpenAI client_secrets {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RealtimeError(f"OpenAI client_secrets unreachable: {exc}") from exc
+
+
+# Swappable in tests.
+post_json: Callable[[str, dict[str, Any], str], dict[str, Any]] = _post_json
+
+
+def create_client_secret(session: dict[str, Any]) -> dict[str, Any]:
+    """Exchange the server key for a short-lived client secret bound to `session`."""
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise RealtimeError("OPENAI_API_KEY is not set.", status=500)
+    payload = post_json(CLIENT_SECRETS_URL, {"session": session}, api_key)
+    value = payload.get("value")
+    if not isinstance(value, str) or not value:
+        raise RealtimeError("OpenAI client_secrets response has no 'value'.")
+    return {"value": value, "expiresAt": payload.get("expires_at")}
