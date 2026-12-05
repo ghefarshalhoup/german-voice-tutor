@@ -10,6 +10,7 @@ dist/
 .env.local
 backend/tutor_memory.json
 backend/tutor_memory.json.tmp
+backend/data/
 
 # Python
 .venv/
