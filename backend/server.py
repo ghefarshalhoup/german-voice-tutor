@@ -1,15 +1,22 @@
 """FastAPI backend for the German voice tutor.
 
 Serves the tutor configuration, the German voice catalog, prompt previews and
-post-session feedback, and creates LiveKit rooms for voice sessions. The
-conversation itself runs in `voice_agent.py`, a separate LiveKit Agents worker
-that reads its settings from the room metadata written here.
+post-session feedback, and starts voice sessions.
+
+Voice sessions run on OpenAI Realtime: the browser talks to the model directly
+over WebRTC with a short-lived client secret created here (see realtime.py), and
+the model's `save_phrase` tool calls come back here to be stored (phrase_bank.py).
+The earlier LiveKit pipeline (`/voice/token` + `voice_agent.py`) still works but
+is no longer what the UI uses.
 
 GET  /health                      which services are configured
 GET  /voice/tutor/config          characters, scenarios, levels and defaults
 GET  /voice/tutor/voices          German voices from the configured TTS providers
 POST /voice/tutor/prompt-preview  the system prompt a session would use
-POST /voice/token                 create a LiveKit room and a browser token
+POST /voice/realtime/session      client secret + settings for a Realtime WebRTC call
+POST /voice/tools/save_phrase     apply one save_phrase tool call (idempotent by callId)
+GET  /voice/phrases               the saved phrases (readback)
+POST /voice/token                 (legacy) create a LiveKit room and a browser token
 POST /agent/tutor/feedback        feedback report on a finished conversation
 """
 
@@ -28,7 +35,6 @@ from typing import Any, Literal, Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from livekit import api as lk_api
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
@@ -36,6 +42,8 @@ _BACKEND = Path(__file__).resolve().parent
 load_dotenv(_BACKEND / ".env.local")
 load_dotenv(_BACKEND / ".env")
 
+import phrase_bank  # noqa: E402
+import realtime  # noqa: E402
 import tutor_memory  # noqa: E402
 from scenarios import (  # noqa: E402
     CORRECTION_MODES,
@@ -117,6 +125,7 @@ def health() -> dict[str, Any]:
         "openai": bool(os.environ.get("OPENAI_API_KEY")),
         "livekit": _livekit_settings() is not None,
         "ttsProvider": _resolved_tts_provider(),
+        "realtime": realtime.settings(),
     }
 
 
@@ -756,15 +765,14 @@ def _requested_voice(req: VoiceTokenRequest) -> tuple[str, str, str]:
     return resolve_tutor_voice(provider, key, voice_id)
 
 
-@app.post("/voice/token", response_model=VoiceTokenResponse)
-async def voice_token(req: VoiceTokenRequest):
+def _validated_session(req: VoiceTokenRequest) -> dict[str, Any]:
+    """Validate the session settings shared by both voice transports (400 on bad input)."""
     try:
         prompt_mode = validate_prompt_mode(req.promptMode)
         scenario, level = validate_tutor_config(req.scenario, req.level)
         vibe = validate_tutor_vibe(req.vibe)
         correction_mode = validate_correction_mode(req.correctionMode)
         stretch = validate_stretch(req.stretch)
-        voice_provider, voice_key, voice_id = _requested_voice(req)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if prompt_mode == "custom" and not (req.finalPrompt or "").strip():
@@ -772,6 +780,40 @@ async def voice_token(req: VoiceTokenRequest):
             status_code=400,
             detail="finalPrompt is required when promptMode is 'custom'",
         )
+    return {
+        "prompt_mode": prompt_mode,
+        "scenario": scenario,
+        "level": level,
+        "vibe": vibe,
+        "correction_mode": correction_mode,
+        "stretch": stretch,
+    }
+
+
+def _session_prompt(req: VoiceTokenRequest, s: dict[str, Any], memory_note: str | None) -> str:
+    return build_tutor_prompt(
+        s["scenario"],
+        s["level"],
+        s["vibe"],
+        s["correction_mode"],
+        s["stretch"],
+        memory_note,
+        s["prompt_mode"],
+        req.preparedContext,
+        req.extraRuntimeInstructions,
+        req.finalPrompt,
+    )
+
+
+@app.post("/voice/token", response_model=VoiceTokenResponse)
+async def voice_token(req: VoiceTokenRequest):
+    s = _validated_session(req)
+    prompt_mode, scenario, level, vibe = s["prompt_mode"], s["scenario"], s["level"], s["vibe"]
+    correction_mode, stretch = s["correction_mode"], s["stretch"]
+    try:
+        voice_provider, voice_key, voice_id = _requested_voice(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     livekit = _livekit_settings()
     if livekit is None:
@@ -780,21 +822,11 @@ async def voice_token(req: VoiceTokenRequest):
             detail="LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be set.",
         )
     lk_url, lk_key, lk_secret = livekit
+    from livekit import api as lk_api  # only the legacy LiveKit path needs it
 
     # This character's note from earlier sessions (None the first time).
     memory_note = tutor_memory.format_note_for_prompt(vibe)
-    system_prompt = build_tutor_prompt(
-        scenario,
-        level,
-        vibe,
-        correction_mode,
-        stretch,
-        memory_note,
-        prompt_mode,
-        req.preparedContext,
-        req.extraRuntimeInstructions,
-        req.finalPrompt,
-    )
+    system_prompt = _session_prompt(req, s, memory_note)
     metadata = json.dumps(
         {
             "systemPrompt": system_prompt,
@@ -834,6 +866,89 @@ async def voice_token(req: VoiceTokenRequest):
         .to_jwt()
     )
     return VoiceTokenResponse(token=token, url=lk_url, roomName=room_name)
+
+
+# ---------------------------------------------------------------------------
+# Voice sessions - OpenAI Realtime over WebRTC
+# ---------------------------------------------------------------------------
+
+
+class RealtimeSessionResponse(BaseModel):
+    clientSecret: str  # short-lived; the browser sends it with its SDP offer
+    expiresAt: Optional[int] = None
+    callsUrl: str
+    model: str
+    voice: str
+    opener: str  # the character's first line for this scene
+
+
+@app.post("/voice/realtime/session", response_model=RealtimeSessionResponse)
+def realtime_session(req: VoiceTokenRequest):
+    """Build the session (character prompt, memory, voice, tools) and return a client
+    secret bound to it. The voice picker's provider voices do not apply: Realtime speaks
+    with one configured voice (REALTIME_VOICE)."""
+    s = _validated_session(req)
+    memory_note = tutor_memory.format_note_for_prompt(s["vibe"])
+    cfg = realtime.settings()
+    session = realtime.build_session(
+        _session_prompt(req, s, memory_note),
+        model=cfg["model"],
+        voice=cfg["voice"],
+        transcribe_model=cfg["transcribeModel"],
+    )
+    try:
+        secret = realtime.create_client_secret(session)
+    except realtime.RealtimeError as exc:
+        _agent_log.warning("realtime session: %s", exc)
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    return RealtimeSessionResponse(
+        clientSecret=secret["value"],
+        expiresAt=secret.get("expiresAt"),
+        callsUrl=realtime.CALLS_URL,
+        model=cfg["model"],
+        voice=cfg["voice"],
+        opener=get_tutor_opener(s["scenario"]),
+    )
+
+
+class SavePhraseRequest(BaseModel):
+    callId: str = Field(min_length=1, max_length=200)
+    phrase: str
+    meaning: Optional[str] = ""
+    character: Optional[str] = ""
+
+
+class SavedPhrase(BaseModel):
+    id: int
+    phrase: str
+    meaning: str
+    character: str
+    createdAt: str
+
+
+class SavePhraseResponse(BaseModel):
+    ok: bool
+    status: Literal["saved", "already_saved"]
+    replayed: bool  # True: this callId was applied before; nothing new was written
+    phrase: SavedPhrase
+
+
+@app.post("/voice/tools/save_phrase", response_model=SavePhraseResponse)
+def save_phrase(req: SavePhraseRequest):
+    try:
+        result = phrase_bank.save(req.callId, req.phrase, req.meaning or "", req.character or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return SavePhraseResponse(ok=True, **result)
+
+
+class PhraseListResponse(BaseModel):
+    phrases: list[SavedPhrase]
+
+
+@app.get("/voice/phrases", response_model=PhraseListResponse)
+def phrases():
+    return PhraseListResponse(phrases=phrase_bank.list_phrases())
 
 
 if __name__ == "__main__":
