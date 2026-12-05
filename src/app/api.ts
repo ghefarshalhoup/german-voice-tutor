@@ -1,0 +1,67 @@
+/** Calls to the FastAPI backend for the Milestone 2 screens. */
+
+import type { ChatMessage } from '../voice/tutorSession';
+
+export type Topic = 'artikel' | 'satzbau' | 'wortschatz';
+export type Mood = 'locker' | 'geduldig' | 'streng';
+export type CallLength = 5 | 10 | 15;
+
+export const TOPICS: ReadonlyArray<{ id: Topic; label: string }> = [
+  { id: 'artikel', label: 'Artikel' },
+  { id: 'satzbau', label: 'Satzbau' },
+  { id: 'wortschatz', label: 'Wortschatz' },
+];
+
+/** The first learner message for a topic (same text as coach.chat_opening_message). */
+export function openingMessage(topic: Topic): string {
+  const label = TOPICS.find((t) => t.id === topic)?.label ?? topic;
+  return `Ich möchte heute ${label} üben.`;
+}
+
+export const CHAT_MAX_MESSAGE_CHARS = 1000;
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const parsed = await response.json();
+      detail = typeof parsed?.detail === 'string' ? parsed.detail : JSON.stringify(parsed?.detail ?? parsed);
+    } catch {
+      detail = await response.text().catch(() => '');
+    }
+    throw new Error(`${response.status}${detail ? `: ${detail}` : ''}`);
+  }
+  return (await response.json()) as T;
+}
+
+export async function sendChat(topic: Topic, messages: ChatMessage[]): Promise<string> {
+  const body = await postJson<{ reply: string }>('/api/chat', { topic, messages });
+  return body.reply;
+}
+
+export interface Correction {
+  category: string;
+  said: string;
+  better: string;
+  why: string;
+}
+
+export interface Rueckblick {
+  tooShort: boolean;
+  corrections: Correction[];
+  oneBigWin: string;
+  levelEstimate: string;
+}
+
+export function fetchRueckblick(mood: Mood, length: CallLength, messages: ReadonlyArray<ChatMessage>) {
+  return postJson<Rueckblick>('/api/rueckblick', {
+    mood,
+    length,
+    messages: messages.filter((m) => m.content.trim()),
+  });
+}

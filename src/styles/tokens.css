@@ -1,0 +1,81 @@
+/*
+ * einfach reden: design tokens. The new screens read colours, type, spacing and radii only from here.
+ *
+ * Identity ("Wortschatz") comes from the Figma file DeutschOS (page GERMS NOW):
+ * warm ivory surfaces, one terracotta action, serif headings, sans body, flat (no shadows).
+ * The system ("Grammatik": type scale, spacing steps, radii, input height, focus ring) follows
+ * DESIGN.md. Fonts are free substitutes: EB Garamond for the serif, Inter for the sans.
+ */
+
+:root {
+  /* Colour: surfaces */
+  --color-page: #f6f2eb;
+  --color-surface: #fcfaf6;          /* the ivory card (Figma "Voice surface") */
+  --color-surface-soft: #f6f2eb;     /* pale buttons, composer, round call buttons */
+  --color-surface-tint: #f2e6de;     /* my chat bubble */
+  --color-orb: #f2e0d7;              /* pale terracotta circle */
+  --color-hairline: #e1d8cc;
+
+  /* Colour: text */
+  --color-ink: #26231f;
+  --color-body: #3d3a35;
+  --color-muted: #6f6a62;
+
+  /* Colour: accent, only for the one main action */
+  --color-accent: #a44835;
+  --color-accent-active: #8a3a2a;
+  --color-on-accent: #ffffff;
+  --color-accent-disabled: #e6ddd3;
+
+  /* Colour: states */
+  --color-danger: #a83232;           /* hang up */
+  --color-danger-active: #8c2828;
+  --color-error-bg: #f7e3df;
+  --color-focus: #a44835;
+
+  /* Type */
+  --font-serif: 'EB Garamond', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --text-display: 36px;   /* wordmark */
+  --text-title: 29px;     /* screen titles (Figma: 29px) */
+  --text-lead: 22px;      /* serif sentences, status line */
+  --text-body: 16px;
+  --text-small: 14px;
+  --text-caption: 12px;
+
+  --leading-tight: 1.15;
+  --leading-body: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+
+  /* Spacing steps */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;     /* buttons, inputs */
+  --radius-lg: 14px;     /* bubbles, inner cards */
+  --radius-card: 18px;   /* the ivory card (Figma: 18px) */
+  --radius-pill: 9999px;
+
+  /* Sizes */
+  --control-height: 40px;
+  --call-button-size: 52px;
+  --orb-size: 96px;
+  --card-width: 520px;
+
+  /* Focus ring */
+  --focus-ring: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-focus);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
