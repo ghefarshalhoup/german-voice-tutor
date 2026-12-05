@@ -102,8 +102,42 @@ npm run dev                                          # web app on http://localho
 backend/.venv/Scripts/python backend/server.py       # API on http://127.0.0.1:8787
 ```
 
-Open http://localhost:5173, allow the microphone, and press **Sprich mit mir**.
-Saved phrases: http://localhost:5173/voice/phrases
+Open http://localhost:5173. The start page offers **Chat** and **Stimme** (Milestone 2, below).
+The original single-screen tutor is still at http://localhost:5173/#/alt (press
+**Sprich mit mir**). Saved phrases: http://localhost:5173/voice/phrases
+
+## Milestone 2: Chat and Stimme
+
+New screens live next to the original component (`src/app/`), styled only from
+`src/styles/tokens.css` (Figma "DeutschOS" for identity; `DESIGN.md` for spacing, type
+scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/milestone-2-plan.md).
+
+| Route | Screen |
+|---|---|
+| `#/` | Home: Chat or Stimme |
+| `#/chat` | „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
+| `#/stimme` | mood (locker / geduldig / streng) and length (5 / 10 / 15 Min), the call, then the Rückblick |
+| `#/alt` | the original screen |
+
+- **Chat** (`POST /api/chat`): the browser keeps the history and sends it each turn; the
+  server keeps nothing. Allowed topics only, 1000 characters per message, last 20 turns.
+  Model: `CHAT_MODEL` (default `gpt-6-luna`) through the Responses API.
+- **Stimme**: the browser sends only `mood` and `length` to `POST /voice/realtime/session`;
+  the server builds the instructions (and the opener and wrap-up note) from fixed text in
+  `backend/coach.py`. The call uses character *Der Nachbar*, level B1, in a phone-call
+  situation. Audio, VAD and transcription settings are the same as in the original screen.
+  The app keeps time: about one minute before the end it sends the wrap-up note as a hidden
+  system message; two minutes after the limit it hangs up and opens the Rückblick.
+- **Rückblick** (`POST /api/rueckblick`): the same feedback function and prompt as
+  `/agent/tutor/feedback`, but without the character-memory write. Nothing about the call is
+  stored on the server; the transcript can be downloaded as a text file in the browser.
+  The corrections are suggestions: input transcription can smooth over the learner's
+  mistakes, so the report can miss some.
+- **Dev-only audio log** (for "false turns"): in `npm run dev` every speech start/stop,
+  response start/done/cancel and tutor-audio start/stop is logged to the browser console
+  with a timestamp and whether the tutor was speaking. All entries of the current call are in
+  `window.__erAudioLog` (`console.table(window.__erAudioLog)`). Off in production builds;
+  set `VITE_AUDIO_LOG=0` to turn it off in dev.
 
 ## Tests
 
@@ -112,7 +146,7 @@ cd backend
 .venv/Scripts/python -m unittest discover -s tests -t .
 ```
 
-50 tests cover the tutor configuration and prompt building, the Realtime session request
+The tests cover the tutor configuration and prompt building, the Realtime session request
 (prompt, voice, tool, errors), the phrase bank (retries with the same call id, concurrent
 retries, the same phrase from a new call), request validation, feedback parsing, the memory
 notes, and the Piper adapter.
@@ -120,9 +154,13 @@ notes, and the Piper adapter.
 `scripts/session-harness.mts` drives the real `tutorSession.ts` with a fake WebRTC peer and a
 fake OpenAI, against the running API: greeting, a turn, an interruption, a `save_phrase` call
 delivered twice, hang-up and microphone release, readback.
+`scripts/m2-call-harness.mts` checks the Milestone 2 call mechanics the same way, without a
+backend: mood + length as the only settings, mute, the hidden wrap-up note, an interruption,
+and that hang-up stops every track.
 
 ```bash
 npx tsx scripts/session-harness.mts      # with the API running on port 8787
+npx tsx scripts/m2-call-harness.mts      # no API needed
 ```
 
  and error handling, the memory notes, and the Piper adapter.
@@ -131,10 +169,14 @@ npx tsx scripts/session-harness.mts      # with the API running on port 8787
 
 ```
 src/
-  components/GermanTutorScreen.tsx  the whole UI: setup, live conversation, feedback, prompt console
+  app/                              Milestone 2: Home, Chat, Stimme, Rückblick (hash routes)
+  styles/tokens.css                 design tokens for the Milestone 2 screens
+  voice/audioDebug.ts               dev-only turn-taking log
+  components/GermanTutorScreen.tsx  the original UI (#/alt): setup, live conversation, feedback, prompt console
   voice/tutorSession.ts             Realtime WebRTC call, transcript, tools, farewell
 backend/
-  server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback
+  server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback, chat, Rückblick
+  coach.py         Milestone 2: chat coach prompt, call moods and lengths
   realtime.py      Realtime session config and the client-secret request
   phrase_bank.py   SQLite phrase bank, idempotent per tool call
   voice_agent.py   (v1) LiveKit Agents worker: STT -> LLM -> TTS

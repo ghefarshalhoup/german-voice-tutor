@@ -19,6 +19,9 @@ const session = new TutorSession(audioCtx, listeners, {
   promptMode: 'default',                        // optional: 'appendContext' | 'custom' + their fields
 });
 
+// Milestone 2 call: only two enums; the server builds the prompt, opener and wrap-up note.
+const call = new TutorSession(audioCtx, {}, { mood: 'geduldig', length: 10 });
+
 await session.init();          // mic permission, client secret, WebRTC; the partner then greets
 // ... conversation ...
 await session.sayFarewell();   // mutes the mic, partner says goodbye aloud, resolves when done
@@ -31,6 +34,24 @@ anything already opened.
 
 `voiceProvider`, `voiceKey` and `voiceId` are still accepted but ignored: Realtime speaks with
 one configured voice (`REALTIME_VOICE`, default `marin`).
+
+## Call controls (Milestone 2)
+
+```ts
+session.setMuted(true);        // enabled = false on the mic track; the browser mic light stays on
+session.isMuted();
+session.getLevels();           // { partner, you } loudness 0..1, read every animation frame
+session.sendWrapUpNote();      // mood calls: the server's wrap-up note as a hidden system message
+```
+
+`getLevels()` reads analysers on the remote stream and the mic stream; they are not connected
+to the speakers, so playback is unchanged. `sendWrapUpNote()` returns false when the session
+has no note (the original screen) or is closed; the note does not trigger a reply by itself.
+`dispose()` closes the data channel and the peer connection, stops every track, and pauses and
+removes the audio element: the microphone indicator goes off.
+
+In `npm run dev`, turn-taking events are logged (see `src/voice/audioDebug.ts`):
+`window.__erAudioLog` holds the current call's entries.
 
 ## Subscribing
 
@@ -108,6 +129,6 @@ A failed write emits `toolError` instead, and the partner is told it did not wor
 
 | Endpoint | Used by |
 |---|---|
-| `POST /voice/realtime/session` | `init()`: returns `{ clientSecret, expiresAt, callsUrl, model, voice, opener }` |
+| `POST /voice/realtime/session` | `init()`: returns `{ clientSecret, expiresAt, callsUrl, model, voice, opener, wrapUpNote }` (`wrapUpNote` only for mood calls) |
 | `POST /voice/tools/save_phrase` | tool calls: `{ callId, phrase, meaning?, character? }`, idempotent per `callId` |
 | `GET /voice/phrases` | readback of the phrase bank (for a phrase-bank widget, too) |
