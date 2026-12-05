@@ -317,10 +317,12 @@
   color: var(--color-ink);
 }
 
+/* My lines use the same serif as the coach, a shade lighter, so the page reads as one text. */
 .er-msg--me {
-  font-size: var(--text-body);
-  line-height: 1.55;
-  color: var(--color-body);
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.4;
+  color: var(--color-muted);
 }
 
 .er-msg__retry {
@@ -404,7 +406,7 @@
 .er-field {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: var(--space-2);
   border: 0;
   margin: 0;
@@ -423,7 +425,7 @@
 
 /* A pill track with one inked choice. */
 .er-segments {
-  display: inline-flex;
+  display: flex;
   gap: var(--space-1);
   padding: var(--space-1);
   border: 1px solid var(--color-hairline);
@@ -432,6 +434,7 @@
 
 .er-segment {
   position: relative;
+  flex: 1;
 }
 
 .er-segment input {
@@ -447,8 +450,7 @@
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  min-width: 96px;
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
   color: var(--color-body);
   font-size: var(--text-small);
@@ -467,10 +469,10 @@
 
 .er-segment__hint {
   min-height: 1.5em;
+  margin-top: var(--space-1);
   color: var(--color-muted);
-  font-family: var(--font-serif);
-  font-size: var(--text-lead);
-  font-style: italic;
+  font-size: var(--text-small);
+  text-align: center;
 }
 
 /* ---------------------------------------------------------------- Orb + ripple */
@@ -723,6 +725,47 @@
   align-items: center;
 }
 
+/* Rückblick | Transkript: the title itself is the switch. The open view is ink, the other muted. */
+.er-tabs {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-5);
+}
+
+.er-tab {
+  position: relative;
+  padding: 0 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  font-family: var(--font-serif);
+  font-size: var(--text-title);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.er-tab:hover {
+  color: var(--color-body);
+}
+
+.er-tab[aria-selected='true'] {
+  color: var(--color-ink);
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+
+.er-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.er-transcript-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 /* Bottom bar: quiet tools on the left, the way forward on the right. */
 .er-footer {
   display: flex;
@@ -770,10 +813,6 @@
     grid-column: 1;
   }
 
-  .er-segment span {
-    min-width: 0;
-    padding: 0 var(--space-4);
-  }
 }
 
 /* Room for the ripple (it grows to about 1.9× the orb) so it never covers the status line. */
