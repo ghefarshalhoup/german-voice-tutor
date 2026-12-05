@@ -89,6 +89,8 @@ export interface SessionOptions {
   /** Milestone 2 call: the server builds the tutor's instructions from these enums. */
   mood?: 'locker' | 'geduldig' | 'streng';
   length?: 5 | 10 | 15;
+  /** Milestone 2 call: which of the two voices speaks (fixed for the whole call). */
+  voiceGender?: 'weiblich' | 'maennlich';
 }
 
 /** Speech loudness 0..1 for each side, for a ripple that follows the voice. */
@@ -103,6 +105,7 @@ interface RealtimeSessionInfo {
   callsUrl: string;
   model: string;
   voice: string;
+  /** The character's first line; empty for a mood call, where the model greets on its own. */
   opener: string;
   /** Mood calls only: a fixed note from the server, sent near the end of the call. */
   wrapUpNote?: string | null;
@@ -247,14 +250,19 @@ export class TutorSession {
       this.setStatus('ready');
       this.audioLog.begin();
       this.emitSubtitle({ who: 'partner', text: '…' });
-      this.send({
-        type: 'response.create',
-        response: {
-          instructions:
-            `Sag diesen Eröffnungssatz natürlich auf Deutsch: "${session.opener}" ` +
-            'Sage nur diesen Satz, ohne Markdown und ohne Regieanweisungen.',
-        },
-      });
+      // A mood call has no scripted first line: the session prompt tells the model to greet.
+      this.send(
+        session.opener
+          ? {
+              type: 'response.create',
+              response: {
+                instructions:
+                  `Sag diesen Eröffnungssatz natürlich auf Deutsch: "${session.opener}" ` +
+                  'Sage nur diesen Satz, ohne Markdown und ohne Regieanweisungen.',
+              },
+            }
+          : { type: 'response.create' },
+      );
     } catch (err) {
       const msg = errorText(err);
       this.setStatus('error', msg);

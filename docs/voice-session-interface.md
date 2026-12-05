@@ -19,8 +19,10 @@ const session = new TutorSession(audioCtx, listeners, {
   promptMode: 'default',                        // optional: 'appendContext' | 'custom' + their fields
 });
 
-// Milestone 2 call: only two enums; the server builds the prompt, opener and wrap-up note.
-const call = new TutorSession(audioCtx, {}, { mood: 'geduldig', length: 10 });
+// Milestone 2 call: only enums; the server builds the prompt and wrap-up note, picks the voice
+// (weiblich → marin, maennlich → cedar) and uses semantic_vad (eagerness low). No opener:
+// the first response.create has no instructions and the model greets on its own.
+const call = new TutorSession(audioCtx, {}, { mood: 'geduldig', length: 10, voiceGender: 'weiblich' });
 
 await session.init();          // mic permission, client secret, WebRTC; the partner then greets
 // ... conversation ...
@@ -129,6 +131,6 @@ A failed write emits `toolError` instead, and the partner is told it did not wor
 
 | Endpoint | Used by |
 |---|---|
-| `POST /voice/realtime/session` | `init()`: returns `{ clientSecret, expiresAt, callsUrl, model, voice, opener, wrapUpNote }` (`wrapUpNote` only for mood calls) |
+| `POST /voice/realtime/session` | `init()`: returns `{ clientSecret, expiresAt, callsUrl, model, voice, opener, wrapUpNote }` (`wrapUpNote` only for mood calls; `opener` is "" for mood calls) |
 | `POST /voice/tools/save_phrase` | tool calls: `{ callId, phrase, meaning?, character? }`, idempotent per `callId` |
 | `GET /voice/phrases` | readback of the phrase bank (for a phrase-bank widget, too) |

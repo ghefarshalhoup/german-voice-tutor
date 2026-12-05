@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import type { CallLength, Mood } from '../api';
+import type { CallLength, Mood, VoiceGender } from '../api';
 import {
   TutorSession,
   type ChatMessage,
@@ -26,6 +26,7 @@ type Failure = { kind: 'mic' | 'connection'; detail: string };
 interface Props {
   mood: Mood;
   length: CallLength;
+  voiceGender: VoiceGender;
   audioCtx: AudioContext;
   onEnd: (messages: ReadonlyArray<ChatMessage>) => void;
   onRetry: () => void;
@@ -57,7 +58,7 @@ const formatClock = (seconds: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export function CallScreen({ mood, length, audioCtx, onEnd, onRetry, onCancel }: Props) {
+export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry, onCancel }: Props) {
   const sessionRef = useRef<TutorSession | null>(null);
   const [status, setStatus] = useState<ConversationStatus>('loading');
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -74,7 +75,7 @@ export function CallScreen({ mood, length, audioCtx, onEnd, onRetry, onCancel }:
   // ---------------------------------------------------------------- session lifecycle
 
   useEffect(() => {
-    const session = new TutorSession(audioCtx, {}, { mood, length });
+    const session = new TutorSession(audioCtx, {}, { mood, length, voiceGender });
     sessionRef.current = session;
     const unsubscribe = session.subscribeEvents((event: SessionEvent) => {
       switch (event.type) {
@@ -122,7 +123,7 @@ export function CallScreen({ mood, length, audioCtx, onEnd, onRetry, onCancel }:
       session.dispose(); // closes data channel + peer connection, stops every track and the audio
       sessionRef.current = null;
     };
-  }, [audioCtx, mood, length]);
+  }, [audioCtx, mood, length, voiceGender]);
 
   const hangUp = () => {
     if (ended.current) return;

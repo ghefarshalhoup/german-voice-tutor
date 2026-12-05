@@ -116,20 +116,25 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 |---|---|
 | `#/` | Home: Chat or Stimme |
 | `#/chat` | „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
-| `#/stimme` | mood (locker / geduldig / streng) and length (5 / 10 / 15 Min), the call, then the Rückblick |
+| `#/stimme` | mood (locker / geduldig / streng), length (5 / 10 / 15 Min) and voice (weiblich / männlich), the call, then the Rückblick |
 | `#/alt` | the original screen |
 
 - **Chat** (`POST /api/chat`): the browser keeps the history and sends it each turn; the
   server keeps nothing. Allowed topics only, 1000 characters per message, last 20 turns.
   Model: `CHAT_MODEL` (default `gpt-6-luna`) through the Responses API.
-- **Stimme**: the browser sends only `mood` and `length` to `POST /voice/realtime/session`;
-  the server builds the instructions (and the opener and wrap-up note) from fixed text in
-  `backend/coach.py`. The call uses character *Der Nachbar*, level B1, in a phone-call
-  situation. Audio, VAD and transcription settings are the same as in the original screen.
+- **Stimme**: the browser sends only `mood`, `length` and `voiceGender` to
+  `POST /voice/realtime/session`; the server builds the instructions and the wrap-up note from
+  fixed text in `backend/coach.py` (`call_prompt`): language and accent, the mood's style and
+  corrections, the length, the timing note, and the save_phrase tool. No character, scenario,
+  level, memory or scripted first line: the model greets on its own. `weiblich` speaks with
+  the voice `marin`, `maennlich` with `cedar` (the voice is fixed for the whole call). Turn
+  detection is `semantic_vad` with eagerness `low`, so a thinking pause is not taken as the
+  end of a turn; the original screen keeps `server_vad`.
   The app keeps time: about one minute before the end it sends the wrap-up note as a hidden
   system message; two minutes after the limit it hangs up and opens the Rückblick.
 - **Rückblick** (`POST /api/rueckblick`): the same feedback function and prompt as
-  `/agent/tutor/feedback`, but without the character-memory write. Nothing about the call is
+  `/agent/tutor/feedback`, but the message carries only the mood's feedback style and the
+  transcript (no scenario, character or level), and there is no character-memory write. Nothing about the call is
   stored on the server; the transcript can be downloaded as a text file in the browser.
   The corrections are suggestions: input transcription can smooth over the learner's
   mistakes, so the report can miss some.
@@ -155,7 +160,7 @@ notes, and the Piper adapter.
 fake OpenAI, against the running API: greeting, a turn, an interruption, a `save_phrase` call
 delivered twice, hang-up and microphone release, readback.
 `scripts/m2-call-harness.mts` checks the Milestone 2 call mechanics the same way, without a
-backend: mood + length as the only settings, mute, the hidden wrap-up note, an interruption,
+backend: mood + length + voice as the only settings, the unscripted greeting, mute, the hidden wrap-up note, an interruption,
 and that hang-up stops every track.
 
 ```bash

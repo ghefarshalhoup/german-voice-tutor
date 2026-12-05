@@ -1,7 +1,8 @@
 /**
  * Milestone 2 call mechanics, on the real src/voice/tutorSession.ts with fake WebRTC and a fake
  * OpenAI. No backend, no microphone, no cost:
- *   mood + length are the only session settings sent; the opener comes from the server;
+ *   mood + length + voiceGender are the only session settings sent; with no scripted opener
+ *   the first response.create carries no instructions (the model greets on its own);
  *   mute toggles `enabled` on the mic track; the wrap-up note goes out as a hidden system
  *   message and does not trigger a reply; an interruption while the tutor speaks; hang-up
  *   closes the channel and the peer connection, stops every track and pauses the audio.
@@ -57,7 +58,7 @@ const WRAP_UP = 'Systemnotiz: Noch etwa eine Minute.';
     sessionBody = JSON.parse(init.body);
     return new Response(JSON.stringify({
       clientSecret: 'ek_fake', callsUrl: 'https://api.openai.com/v1/realtime/calls',
-      model: 'gpt-realtime', voice: 'marin', opener: 'Guten Tag. Lass uns anfangen.', wrapUpNote: WRAP_UP,
+      model: 'gpt-realtime', voice: 'cedar', opener: '', wrapUpNote: WRAP_UP,
     }), { status: 200 });
   }
   if (url === 'https://api.openai.com/v1/realtime/calls') return new Response('v=0 fake-answer', { status: 201 });
@@ -86,13 +87,13 @@ function check(label: string, ok: boolean, detail = '') {
 
 const { TutorSession } = await import(new URL('../src/voice/tutorSession.ts', import.meta.url).href);
 // An AudioContext without analyser support: levels must degrade to 0, never break the call.
-const session = new TutorSession({ state: 'running', resume: async () => {} } as any, {}, { mood: 'streng', length: 5 });
+const session = new TutorSession({ state: 'running', resume: async () => {} } as any, {}, { mood: 'streng', length: 5, voiceGender: 'maennlich' });
 
 await session.init();
-check('session request carries only mood + length (no prompt text)',
-  JSON.stringify(sessionBody) === JSON.stringify({ mood: 'streng', length: 5 }), JSON.stringify(sessionBody));
-check('connects and greets with the server opener',
-  session.getStatus() === 'ready' && sent[0]?.response?.instructions.includes('Guten Tag. Lass uns anfangen.'));
+check('session request carries only mood + length + voice (no prompt text)',
+  JSON.stringify(sessionBody) === JSON.stringify({ mood: 'streng', length: 5, voiceGender: 'maennlich' }), JSON.stringify(sessionBody));
+check('connects and asks for an unscripted greeting',
+  session.getStatus() === 'ready' && JSON.stringify(sent[0]) === JSON.stringify({ type: 'response.create' }), JSON.stringify(sent[0]));
 check('levels work without analysers (0, no throw)',
   JSON.stringify(session.getLevels()) === JSON.stringify({ partner: 0, you: 0 }));
 

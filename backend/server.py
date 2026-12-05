@@ -508,11 +508,29 @@ def _parse_tutor_feedback_json(raw: str) -> TutorFeedbackResponse:
         )
 
 
+def _call_feedback_user_message(feedback_style: str, transcript: str) -> str:
+    """Rückblick after a mood call: no scenario, character, level or correction-mode lines,
+    only the feedback style and the transcript."""
+    style_prompt = FEEDBACK_STYLES[validate_feedback_style(feedback_style)]["prompt"]
+    return (
+        f"Feedback style: {feedback_style}\n"
+        "Feedback language: English\n\n"
+        f"{style_prompt}\n\n"
+        "Transcript:\n"
+        f"{transcript}\n\n"
+        "Return the JSON feedback now."
+    )
+
+
 def run_tutor_feedback(
     client: "OpenAI",
     req: TutorFeedbackRequest,
 ) -> TutorFeedbackResponse:
     transcript = _format_tutor_feedback_transcript(req.messages)
+    return _run_feedback_model(client, _build_tutor_feedback_user_message(req, transcript))
+
+
+def _run_feedback_model(client: "OpenAI", user_message: str) -> TutorFeedbackResponse:
     response = client.chat.completions.create(  # type: ignore[attr-defined]
         model=TUTOR_FEEDBACK_MODEL,
         temperature=0.2,
@@ -520,10 +538,7 @@ def run_tutor_feedback(
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": TUTOR_FEEDBACK_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": _build_tutor_feedback_user_message(req, transcript),
-            },
+            {"role": "user", "content": user_message},
         ],
     )
     raw = _extract_openai_message_text(response)
@@ -736,11 +751,12 @@ def tutor_prompt_preview(req: TutorPromptPreviewRequest):
 
 CallMood = Literal["locker", "geduldig", "streng"]
 CallLength = Literal[5, 10, 15]
+VoiceGender = Literal["weiblich", "maennlich"]
 
 
 class VoiceTokenRequest(BaseModel):
-    # Required for the original screen. A Milestone 2 call sends only mood + length, and the
-    # server fills these from coach.CALL_DEFAULTS.
+    # Required for the original screen. A Milestone 2 call sends only mood + length (and
+    # optionally voiceGender) and uses none of these.
     scenario: Optional[str] = None
     level: Optional[str] = None
     vibe: Optional[str] = None  # character key
@@ -755,6 +771,7 @@ class VoiceTokenRequest(BaseModel):
     finalPrompt: Optional[str] = None
     mood: Optional[CallMood] = None  # Milestone 2 call: tone, corrections, initiative
     length: Optional[CallLength] = None  # Milestone 2 call: minutes
+    voiceGender: Optional[VoiceGender] = None  # Milestone 2 call: weiblich -> marin, maennlich -> cedar
 
 
 class VoiceTokenResponse(BaseModel):
@@ -776,25 +793,19 @@ def _requested_voice(req: VoiceTokenRequest) -> tuple[str, str, str]:
     return resolve_tutor_voice(provider, key, voice_id)
 
 
-def _with_call_defaults(req: VoiceTokenRequest) -> VoiceTokenRequest:
-    """A Milestone 2 call sends only mood + length: fill in the fixed scenario, level and
-    character, and take the correction mode from the mood. Prompt text is refused."""
+def _is_mood_call(req: VoiceTokenRequest) -> bool:
+    """A Milestone 2 call sends mood + length (and maybe voiceGender), never prompt text."""
     if (req.mood is None) != (req.length is None):
         raise HTTPException(status_code=400, detail="mood and length must be sent together")
     if req.mood is None:
-        return req
+        if req.voiceGender is not None:
+            raise HTTPException(status_code=400, detail="voiceGender needs mood and length")
+        return False
     if req.promptMode != "default" or any(
         (v or "").strip() for v in (req.preparedContext, req.extraRuntimeInstructions, req.finalPrompt)
     ):
         raise HTTPException(status_code=400, detail="a mood call does not accept prompt text")
-    return req.model_copy(
-        update={
-            "scenario": req.scenario or coach.CALL_DEFAULTS["scenario"],
-            "level": req.level or coach.CALL_DEFAULTS["level"],
-            "vibe": req.vibe or coach.CALL_DEFAULTS["vibe"],
-            "correctionMode": coach.CALL_MOODS[req.mood]["correction_mode"],
-        }
-    )
+    return True
 
 
 def _validated_session(req: VoiceTokenRequest) -> dict[str, Any]:
@@ -825,8 +836,6 @@ def _validated_session(req: VoiceTokenRequest) -> dict[str, Any]:
 
 
 def _session_prompt(req: VoiceTokenRequest, s: dict[str, Any], memory_note: str | None) -> str:
-    if req.mood is not None and req.length is not None:
-        return _mood_call_prompt(req.mood, req.length, s, memory_note)
     return build_tutor_prompt(
         s["scenario"],
         s["level"],
@@ -841,22 +850,10 @@ def _session_prompt(req: VoiceTokenRequest, s: dict[str, Any], memory_note: str 
     )
 
 
-def _mood_call_prompt(mood: str, length: int, s: dict[str, Any], memory_note: str | None) -> str:
-    """The character prompt with the phone-call situation, and mood + length in place of the
-    scenario and correction blocks. Built only from fixed server-side text."""
-    blocks, _ = build_tutor_prompt_blocks(
-        s["scenario"], s["level"], s["vibe"], s["correction_mode"], s["stretch"], memory_note
-    )
-    style = coach.call_style_blocks(mood, length)
-    blocks["scenario"] = style["scenario"]
-    blocks["correction"] = style["correction"]
-    blocks["closing"] = style["style"] + "\n" + blocks["closing"]
-    return assemble_tutor_prompt(blocks, "default")
-
-
 @app.post("/voice/token", response_model=VoiceTokenResponse)
 async def voice_token(req: VoiceTokenRequest):
-    req = _with_call_defaults(req)
+    if req.mood is not None or req.length is not None or req.voiceGender is not None:
+        raise HTTPException(status_code=400, detail="mood calls use /voice/realtime/session")
     s = _validated_session(req)
     prompt_mode, scenario, level, vibe = s["prompt_mode"], s["scenario"], s["level"], s["vibe"]
     correction_mode, stretch = s["correction_mode"], s["stretch"]
@@ -929,25 +926,36 @@ class RealtimeSessionResponse(BaseModel):
     callsUrl: str
     model: str
     voice: str
-    opener: str  # the character's first line for this scene
+    opener: str  # the character's first line; "" for a mood call (the model greets on its own)
     wrapUpNote: Optional[str] = None  # mood calls: the hidden note the app sends ~1 min before the end
 
 
 @app.post("/voice/realtime/session", response_model=RealtimeSessionResponse)
 def realtime_session(req: VoiceTokenRequest):
-    """Build the session (character prompt, memory, voice, tools) and return a client
-    secret bound to it. The voice picker's provider voices do not apply: Realtime speaks
-    with one configured voice (REALTIME_VOICE). With mood + length (Milestone 2) the prompt
-    gets the call situation and the mood's style; audio settings are the same either way."""
-    req = _with_call_defaults(req)
-    s = _validated_session(req)
-    memory_note = tutor_memory.format_note_for_prompt(s["vibe"])
+    """Build the session and return a client secret bound to it.
+
+    Original screen: character prompt, memory, the configured voice (REALTIME_VOICE), server_vad.
+    Mood call (Milestone 2): only language, mood, length and timing (coach.call_prompt), no
+    character, situation or memory; the voice from voiceGender; semantic_vad, low eagerness."""
     cfg = realtime.settings()
+    if _is_mood_call(req):
+        assert req.mood is not None and req.length is not None
+        prompt = coach.call_prompt(req.mood, req.length)
+        voice = coach.call_voice(req.voiceGender)
+        turn_detection: Optional[dict[str, Any]] = dict(coach.CALL_TURN_DETECTION)
+        opener = ""
+    else:
+        s = _validated_session(req)
+        prompt = _session_prompt(req, s, tutor_memory.format_note_for_prompt(s["vibe"]))
+        voice = cfg["voice"]
+        turn_detection = None
+        opener = get_tutor_opener(s["scenario"])
     session = realtime.build_session(
-        _session_prompt(req, s, memory_note),
+        prompt,
         model=cfg["model"],
-        voice=cfg["voice"],
+        voice=voice,
         transcribe_model=cfg["transcribeModel"],
+        turn_detection=turn_detection,
     )
     try:
         secret = realtime.create_client_secret(session)
@@ -959,8 +967,8 @@ def realtime_session(req: VoiceTokenRequest):
         expiresAt=secret.get("expiresAt"),
         callsUrl=realtime.CALLS_URL,
         model=cfg["model"],
-        voice=cfg["voice"],
-        opener=coach.CALL_MOODS[req.mood]["opener"] if req.mood else get_tutor_opener(s["scenario"]),
+        voice=voice,
+        opener=opener,
         wrapUpNote=coach.CALL_WRAP_UP_NOTE if req.mood else None,
     )
 
@@ -1061,21 +1069,14 @@ class RueckblickResponse(BaseModel):
 
 @app.post("/api/rueckblick", response_model=RueckblickResponse)
 def rueckblick(req: RueckblickRequest):
-    """Reuses run_tutor_feedback (same prompt, same model) but never calls
-    tutor_memory.save_character_note: nothing about the call is stored."""
+    """The same feedback model and system prompt as the original screen, but the message
+    carries only the mood's feedback style and the transcript (no scenario, character or
+    level), and tutor_memory.save_character_note is never called: nothing is stored."""
     if not _has_learner_message(req.messages):
         return RueckblickResponse(tooShort=True)
-    mood = coach.CALL_MOODS[req.mood]
-    feedback_req = TutorFeedbackRequest(
-        scenario=coach.CALL_DEFAULTS["scenario"],
-        level=coach.CALL_DEFAULTS["level"],
-        vibe=coach.CALL_DEFAULTS["vibe"],
-        correctionMode=mood["correction_mode"],
-        feedbackStyle=mood["feedback_style"],
-        feedbackLanguage="en",
-        messages=req.messages,
-    )
-    result = run_tutor_feedback(get_openai_client(), feedback_req)
+    transcript = _format_tutor_feedback_transcript(req.messages)
+    message = _call_feedback_user_message(coach.CALL_MOODS[req.mood]["feedback_style"], transcript)
+    result = _run_feedback_model(get_openai_client(), message)
     return RueckblickResponse(
         corrections=result.corrections,
         oneBigWin=result.one_big_win,

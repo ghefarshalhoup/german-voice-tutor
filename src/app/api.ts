@@ -5,6 +5,8 @@ import type { ChatMessage } from '../voice/tutorSession';
 export type Topic = 'artikel' | 'satzbau' | 'wortschatz';
 export type Mood = 'locker' | 'geduldig' | 'streng';
 export type CallLength = 5 | 10 | 15;
+/** The tutor's voice in a call: weiblich → marin, maennlich → cedar (mapped on the server). */
+export type VoiceGender = 'weiblich' | 'maennlich';
 
 export const TOPICS: ReadonlyArray<{ id: Topic; label: string }> = [
   { id: 'artikel', label: 'Artikel' },

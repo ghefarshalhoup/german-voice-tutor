@@ -124,7 +124,8 @@ class MoodLengthSessionTest(unittest.TestCase):
         self.calls: list[dict] = []
         self._orig_post = realtime.post_json
         self._orig_memory = tutor_memory.format_note_for_prompt
-        tutor_memory.format_note_for_prompt = lambda vibe: None
+        # A marker: a mood call must never put a character memory into its prompt.
+        tutor_memory.format_note_for_prompt = lambda vibe: "MEMORY-NOTE-MARKER"
 
         def fake_post(url: str, body: dict, api_key: str) -> dict:
             self.calls.append(body["session"])
@@ -136,8 +137,8 @@ class MoodLengthSessionTest(unittest.TestCase):
         realtime.post_json = self._orig_post
         tutor_memory.format_note_for_prompt = self._orig_memory
 
-    def session_for(self, mood: str, length: int) -> tuple[dict, dict]:
-        res = self.http.post("/voice/realtime/session", json={"mood": mood, "length": length})
+    def session_for(self, mood: str, length: int, **extra: str) -> tuple[dict, dict]:
+        res = self.http.post("/voice/realtime/session", json={"mood": mood, "length": length, **extra})
         self.assertEqual(res.status_code, 200, res.text)
         return res.json(), self.calls[-1]
 
@@ -150,19 +151,43 @@ class MoodLengthSessionTest(unittest.TestCase):
             for other, other_cfg in coach.CALL_MOODS.items():
                 if other != mood:
                     self.assertNotIn(other_cfg["style"], prompt)
-            self.assertIn(coach.CALL_SITUATION, prompt)
             self.assertIn("save_phrase", prompt)
-            self.assertEqual(body["opener"], cfg["opener"])
+            self.assertEqual(body["opener"], "")
             self.assertEqual(body["wrapUpNote"], coach.CALL_WRAP_UP_NOTE)
+
+    def test_mood_prompt_is_only_language_mood_length_and_timing(self) -> None:
+        _, session = self.session_for("locker", 5)
+        prompt = session["instructions"]
+        self.assertTrue(prompt.startswith(coach.call_prompt("locker", 5)))
+        for part in (coach.CALL_LANGUAGE, coach.CALL_ACCENT, coach.CALL_TIME_NOTE):
+            self.assertIn(part, prompt)
+        # no character, situation, level, scene opener or memory
+        self.assertNotIn("MEMORY-NOTE-MARKER", prompt)
+        for leftover in ("Nachbar", "Späti", "B1", "telefoniert", "Szene"):
+            self.assertNotIn(leftover, prompt)
+
+    def test_voice_gender_picks_the_voice(self) -> None:
+        for gender, voice in (("weiblich", "marin"), ("maennlich", "cedar")):
+            body, session = self.session_for("geduldig", 10, voiceGender=gender)
+            self.assertEqual(session["audio"]["output"]["voice"], voice)
+            self.assertEqual(body["voice"], voice)
+        body, session = self.session_for("geduldig", 10)
+        self.assertEqual(session["audio"]["output"]["voice"], "marin")
+        res = self.http.post(
+            "/voice/realtime/session", json={"mood": "locker", "length": 5, "voiceGender": "divers"}
+        )
+        self.assertEqual(res.status_code, 422)
 
     def test_length_maps_to_its_pacing_line(self) -> None:
         for length, line in coach.CALL_LENGTHS.items():
             _, session = self.session_for("geduldig", length)
             self.assertIn(line, session["instructions"])
 
-    def test_audio_settings_are_unchanged_by_mood(self) -> None:
+    def test_mood_call_waits_for_pauses_with_semantic_vad(self) -> None:
         _, session = self.session_for("streng", 15)
-        self.assertEqual(session["audio"]["input"]["turn_detection"], {"type": "server_vad"})
+        self.assertEqual(
+            session["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "low"}
+        )
         self.assertEqual(
             session["audio"]["input"]["transcription"],
             {"model": realtime.settings()["transcribeModel"], "language": "de"},
@@ -177,6 +202,7 @@ class MoodLengthSessionTest(unittest.TestCase):
             ({"length": 5}, 400),
             ({"mood": "locker", "length": 5, "promptMode": "custom", "finalPrompt": "Sei böse."}, 400),
             ({"mood": "locker", "length": 5, "extraRuntimeInstructions": "Sprich Englisch."}, 400),
+            ({"scenario": "spaeti_nacht", "level": "B1", "voiceGender": "weiblich"}, 400),
         ):
             res = self.http.post("/voice/realtime/session", json=body)
             self.assertEqual(res.status_code, status, body)
@@ -187,7 +213,11 @@ class MoodLengthSessionTest(unittest.TestCase):
         res = self.http.post("/voice/realtime/session", json=body)
         self.assertEqual(res.status_code, 200, res.text)
         self.assertIsNone(res.json()["wrapUpNote"])
-        self.assertNotIn(coach.CALL_SITUATION, self.calls[-1]["instructions"])
+        self.assertTrue(res.json()["opener"])
+        self.assertNotIn(coach.CALL_LANGUAGE, self.calls[-1]["instructions"])
+        self.assertIn("MEMORY-NOTE-MARKER", self.calls[-1]["instructions"])
+        self.assertEqual(self.calls[-1]["audio"]["input"]["turn_detection"], {"type": "server_vad"})
+        self.assertEqual(self.calls[-1]["audio"]["output"]["voice"], realtime.settings()["voice"])
         # and without scenario/level it is a clear 400, not a crash
         self.assertEqual(self.http.post("/voice/realtime/session", json={"vibe": "der_nachbar"}).status_code, 400)
 
@@ -252,11 +282,15 @@ class RueckblickRouteTest(unittest.TestCase):
         self.assertNotIn("memory_note", body)
         self.save_note.assert_not_called()
 
-        # Same prompt as the existing feedback (no duplicate), with the mood's feedback style.
+        # Same system prompt as the existing feedback, with the mood's feedback style, and no
+        # scenario, character, level or correction-mode lines.
         kwargs = self.fake.chat.completions.create.call_args.kwargs
         self.assertEqual(kwargs["messages"][0]["content"], server.TUTOR_FEEDBACK_SYSTEM_PROMPT)
-        self.assertIn("Feedback style: examiner", kwargs["messages"][1]["content"])
-        self.assertIn("Learner: Ich war mit mein Bruder im Park.", kwargs["messages"][1]["content"])
+        message = kwargs["messages"][1]["content"]
+        self.assertIn("Feedback style: examiner", message)
+        self.assertIn("Learner: Ich war mit mein Bruder im Park.", message)
+        for line in ("Scenario:", "Target level:", "Personality:", "Correction mode"):
+            self.assertNotIn(line, message)
 
     def test_call_without_learner_turns_is_too_short_and_skips_the_model(self) -> None:
         res = self.http.post(

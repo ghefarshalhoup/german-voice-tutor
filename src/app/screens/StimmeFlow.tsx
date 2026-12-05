@@ -1,10 +1,10 @@
 /**
- * Voice path: Start (mood + length) → Anruf (live call) → Rückblick.
+ * Voice path: Start (mood, length, voice) → Anruf (live call) → Rückblick.
  * The call itself runs through TutorSession (src/voice/tutorSession.ts).
  */
 
 import { useEffect, useRef, useState } from 'react';
-import type { CallLength, Mood } from '../api';
+import type { CallLength, Mood, VoiceGender } from '../api';
 import { navigate } from '../router';
 import { BackLink, Button, Card, StillOrb } from '../ui';
 import type { ChatMessage } from '../../voice/tutorSession';
@@ -12,12 +12,17 @@ import { CallScreen } from './CallScreen';
 import { RueckblickCard } from './RueckblickCard';
 
 const MOODS: ReadonlyArray<{ id: Mood; label: string; hint: string }> = [
-  { id: 'locker', label: 'locker', hint: 'Wie mit einem Freund im Café. Du führst.' },
+  { id: 'locker', label: 'locker', hint: 'Entspannt, Alltagssprache. Du bestimmst das Thema.' },
   { id: 'geduldig', label: 'geduldig', hint: 'Langsam, einfach, ermutigend.' },
   { id: 'streng', label: 'streng', hint: 'Ganze Sätze, Fehler werden benannt.' },
 ];
 
 const LENGTHS: ReadonlyArray<CallLength> = [5, 10, 15];
+
+const VOICES: ReadonlyArray<{ id: VoiceGender; label: string }> = [
+  { id: 'weiblich', label: 'weiblich' },
+  { id: 'maennlich', label: 'männlich' },
+];
 
 type Step =
   | { name: 'start' }
@@ -27,6 +32,7 @@ type Step =
 export function StimmeFlow() {
   const [mood, setMood] = useState<Mood>('geduldig');
   const [length, setLength] = useState<CallLength>(10);
+  const [voiceGender, setVoiceGender] = useState<VoiceGender>('weiblich');
   const [step, setStep] = useState<Step>({ name: 'start' });
   const audioCtx = useRef<AudioContext | null>(null);
 
@@ -55,6 +61,7 @@ export function StimmeFlow() {
         key={step.attempt}
         mood={mood}
         length={length}
+        voiceGender={voiceGender}
         audioCtx={audioCtx.current}
         onRetry={startCall}
         onCancel={() => setStep({ name: 'start' })}
@@ -121,6 +128,24 @@ export function StimmeFlow() {
                 onChange={() => setLength(min)}
               />
               <span>{min} Min</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset className="er-field">
+        <legend>Stimme</legend>
+        <div className="er-segments">
+          {VOICES.map((v) => (
+            <label key={v.id} className="er-segment">
+              <input
+                type="radio"
+                name="er-voice"
+                value={v.id}
+                checked={voiceGender === v.id}
+                onChange={() => setVoiceGender(v.id)}
+              />
+              <span>{v.label}</span>
             </label>
           ))}
         </div>
