@@ -87,7 +87,7 @@
   --st-der: #2f5f9e;     /* noun gender colours */
   --st-die: #b03a3a;
   --st-das: #3f7d4e;
-  --studio-width: 1480px;
+  --studio-width: 1760px;
 
   /* Focus ring */
   --focus-ring: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-focus);

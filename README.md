@@ -146,16 +146,17 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 
 ## Milestone 3: Studio
 
-`#/studio` puts the exercise (Übung) on the left and the coach on the right. The coach follows
+`#/studio` has three panels: the exercise (Übung) on the left, the conversation with the coach
+in the middle and the coach's visuals on the right. The coach follows
 the Adaptive Learning Studio skill (`backend/studio_skill.md`) plus a short app contract in
 `backend/studio.py`:
 
 1. It talks first: what was practised last time, and two or three options for today.
 2. Learner and coach agree on the scope, the style (choice or gaps; free text for production)
    and the length. The coach then puts the first Übung on the left.
-3. **Abgeben** sends the answers to the coach. It grades them and answers in the chat with
-   visuals (scorecard, error table, comparison, noun cards, line chart, pipeline), then
-   chooses the next Übung from that result.
+3. **Abgeben** sends the answers to the coach. It grades them: its sentences go to the chat,
+   its visuals (scorecard, error table, comparison, noun cards, line chart, pipeline) to the
+   right panel. Then it chooses the next Übung from that result.
 4. At the end (Sitzung beenden, or when the scope is done) it gives the Rückblick and rewrites
    the learner profile.
 
@@ -168,6 +169,14 @@ the Adaptive Learning Studio skill (`backend/studio_skill.md`) plus a short app 
 - The learner model is one JSON file on this machine, `backend/data/studio_profile.json`
   (`STUDIO_PROFILE_PATH` to move it): the coach's notes, the Übung counter and the scores of
   every session for the trend charts. `GET /api/studio/profile` returns it.
+- Rounds form a stack: each Übung and its result are one page, and the left and right panels
+  always show the same page. Move with ← / →, the dots, a swipe or a trackpad swipe. After an
+  evaluation the screen stays on the graded round; **Zur aktuellen Übung** goes on. Older
+  rounds are read-only. A coach message with visuals has an "N Visuals →" link to its page.
+  The pages are derived from the conversation (`src/app/studio/pages.ts`); nothing extra is
+  stored.
+- Below 1200 px the middle panel switches between Chat and Visuals; below 900 px the panels
+  stack.
 - The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
   ChatGPT conversation.
 

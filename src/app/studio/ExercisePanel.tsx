@@ -6,7 +6,7 @@
 
 import type { Answers, Exercise, Item } from './types';
 
-export type ExerciseState = 'none' | 'open' | 'submitted' | 'done';
+export type ExerciseState = 'none' | 'open' | 'submitted' | 'skipped' | 'done';
 
 interface Props {
   exercise: Exercise | null;
@@ -134,7 +134,7 @@ export function ExercisePanel({ exercise, state, answers, busy, onChange, onSubm
       <section className="st-exercise st-exercise--empty" aria-label="Übung">
         <p className="er-label">Übung</p>
         <p className="er-lead">Hier erscheint deine Übung.</p>
-        <p className="er-muted">Sprich rechts mit dem Coach: was du üben möchtest, wie und wie lange.</p>
+        <p className="er-muted">Sprich mit dem Coach: was du üben möchtest, wie und wie lange.</p>
       </section>
     );
   }
@@ -182,7 +182,8 @@ export function ExercisePanel({ exercise, state, answers, busy, onChange, onSubm
               </button>
             </>
           )}
-          {state === 'submitted' && <span className="st-caption">Abgegeben. Die Auswertung kommt im Chat.</span>}
+          {state === 'submitted' && <span className="st-caption">Abgegeben. Die Auswertung steht rechts.</span>}
+          {state === 'skipped' && <span className="st-caption">Nicht abgegeben.</span>}
           {state === 'done' && <span className="st-caption">Sitzung beendet.</span>}
         </div>
       </form>
