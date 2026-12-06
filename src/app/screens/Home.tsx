@@ -1,7 +1,7 @@
 import { navigate } from '../router';
 import { Button, Card } from '../ui';
 
-/** Figma 20:730: wordmark, the question, a pale Chat button and the terracotta Stimme button. */
+/** Figma 20:730: wordmark, the question, pale Chat and Studio buttons and the terracotta Stimme button. */
 export function Home() {
   return (
     <Card className="er-home" label="einfach reden">
@@ -11,6 +11,9 @@ export function Home() {
         <div className="er-home__choices">
           <Button variant="secondary" onClick={() => navigate('chat')}>
             Chat
+          </Button>
+          <Button variant="secondary" onClick={() => navigate('studio')}>
+            Studio
           </Button>
           <Button onClick={() => navigate('stimme')}>Stimme</Button>
         </div>

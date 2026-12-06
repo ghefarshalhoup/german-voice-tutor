@@ -78,6 +78,17 @@
   --card-padding: clamp(24px, 3.2vw, 64px);
   --page-padding: clamp(16px, 3vw, 48px);
 
+  /* Studio (Milestone 3): learning-state colours from the skill, always paired with a text label */
+  --st-green: #3f7d4e;   /* supported success */
+  --st-amber: #b7791f;   /* developing */
+  --st-coral: #c0563f;   /* needs repair */
+  --st-slate: #7a8591;   /* unknown / upcoming */
+  --st-blue: #3c6e9f;    /* focus, first chart series */
+  --st-der: #2f5f9e;     /* noun gender colours */
+  --st-die: #b03a3a;
+  --st-das: #3f7d4e;
+  --studio-width: 1480px;
+
   /* Focus ring */
   --focus-ring: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-focus);
 

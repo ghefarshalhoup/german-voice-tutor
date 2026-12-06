@@ -1,0 +1,540 @@
+"""Milestone 3: the Studio. One coach model, two panels.
+
+The coach follows the Adaptive Learning Studio skill (studio_skill.md) and answers every turn
+with a JSON object (Structured Outputs):
+
+    chat      blocks for the right panel: text, scorecard, error table, comparison, noun cards,
+              line chart, pipeline, progress log
+    exercise  the Übung for the left panel, or null to leave the panel as it is
+    profile   at the end of a session only: the rewritten learner notes and this session's scores
+
+The model does the teaching, the grading and the choice of the next exercise, exactly as in a
+plain ChatGPT conversation. The conversation itself is the session model: the browser keeps it
+and sends it every turn. The learner model is one JSON file on this machine, rewritten by the
+model at the end of each session and given back to it at the start of the next one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Annotated, Any, Literal, Optional, Union
+
+from pydantic import BaseModel, Field
+
+_BACKEND = Path(__file__).resolve().parent
+
+DEFAULT_STUDIO_MODEL = "gpt-6.2-sol"
+STUDIO_MAX_OUTPUT_TOKENS = 16000
+STUDIO_MAX_MESSAGES = 120
+STUDIO_MAX_USER_CHARS = 6000
+STUDIO_MAX_ASSISTANT_CHARS = 60000
+PROFILE_HISTORY_SENT = 12  # the latest session entries the model sees
+
+
+def studio_model() -> str:
+    return os.environ.get("STUDIO_MODEL") or DEFAULT_STUDIO_MODEL
+
+
+SKILL_TEXT = (_BACKEND / "studio_skill.md").read_text(encoding="utf-8")
+
+APP_CONTRACT = """\
+# einfach reden Studio: how this app works (this replaces the skill's "Calling agent contract")
+
+The screen has two panels. The right panel is the chat: everything you say goes there as
+`chat` blocks. The left panel shows one exercise (Übung) at a time: you put it in `exercise`.
+Reply with the JSON object only. Explanations in English, exercises and examples in German.
+
+## Flow
+1. START (the first learner message is "START"): read the learner profile below. Greet in one
+   line, say what was practised last time and the result, and offer two or three concrete
+   options for today (topic, why, about how long). With no profile, offer a short diagnostic.
+   No exercise yet: this part is just a conversation.
+2. AGREE in the chat on three things: the scope (one rule or topic), the exercise style
+   (`choice` or `gaps`; `free_text` only for free production) and the length (number of
+   items, 3 to 15). When agreed, or when the learner says start, send a `heading` with the
+   lesson title, a one-line reason, and the first Übung in `exercise`.
+3. ANSWERS arrive as a message that starts with "ANTWORTEN". Grade every item yourself, then
+   reply with the evaluation, shaped like the skill's Rückblick: a `scorecard` (each
+   dimension with correct/total), an `error_table` with one mark per dimension per answer, a
+   `comparison` for free text, `noun_cards` for nouns to remember, a `line_chart` when there
+   are at least two comparable sets (this session's sets or the profile history), a
+   `pipeline` when it explains the bottleneck, and a short diagnosis in `text`. Then choose
+   the next exercise from this evidence with the skill's table, say why in one line, and put
+   it in `exercise`. Every next exercise depends on the previous result: never pick one
+   arbitrarily, stay inside the agreed scope.
+4. QUESTIONS while an exercise is open: answer them in the chat and set `exercise` to null
+   (null keeps the current exercise on screen). If your answer gives away an item, grade that
+   item as assisted later.
+5. FINISH when the learner asks to stop, the scope is done, or the agreed time is used up:
+   the session Rückblick: `heading`, a `scorecard` over the whole session, a `line_chart`
+   across this session's sets, a `progress_log` of the competencies, a `text` with the
+   strategy and one personalised next step. Set `session_done` to true and fill `profile`.
+   In every other reply `session_done` is false and `profile` is null.
+
+## Exercise rules
+- One Übung at a time. Title like "Übung 031 — Genus erkennen" (continue the numbering from
+  the profile; start at 001 for a new learner). `instructions` is one line.
+- Item ids are unique in the exercise ("1", "2", ...).
+- `choice`: `prompt` is the question, `options` the choices (for gender: der, die, das).
+- `gaps`: `prompt` is the sentence with one ___ per field, `fields` the labels in order
+  (for example ["Artikel", "Adjektiv"]), `hint` the cue line (for example
+  "der · ein · ruhig · Akkusativ"). Cues count as given information, not independent success.
+- `free_text`: `prompt` is the task, `bullets` words to use, `placeholder` a sentence start.
+- Never put an answer, a key or a revealing hint into the exercise.
+
+## Charts and numbers
+Numbers come only from graded answers in this conversation or from the profile history.
+Never invent data. Percentages are 0 to 100. Scorecard rows use correct/total. An empty or
+missing answer counts as wrong and is shown as "(keine Antwort)".
+
+## Text blocks
+Plain sentences. **bold** is allowed. No headings, tables or lists inside a text block: use
+the other blocks for those.
+
+## Profile (only when session_done is true)
+- `notes`: rewrite the whole learner model in a few short markdown lines: goal and
+  preferences, each competency with its status (unknown / developing / independent /
+  retained) and the evidence behind it (counts, assisted or independent), recurring errors,
+  nouns to review, the recommended next scope and when to review. Keep what is still true from
+  the old notes.
+- `exercise_counter`: the number of the last Übung you used.
+- `session_entry`: the session title and its results per dimension (correct/total), for the
+  trend charts next time.
+"""
+
+
+# ---------------------------------------------------------------------------
+# The reply format, as a Structured Outputs JSON schema (strict mode: every field required,
+# optional fields are nullable, every object closed).
+# ---------------------------------------------------------------------------
+
+
+def _obj(props: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+_STR = {"type": "string"}
+_NSTR = {"type": ["string", "null"]}
+_INT = {"type": "integer"}
+_NUM = {"type": "number"}
+
+
+def _const(value: str) -> dict[str, Any]:
+    return {"type": "string", "enum": [value]}
+
+
+def _arr(items: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "array", "items": items}
+
+
+_SCORE_ROW = _obj({"label": _STR, "correct": _INT, "total": _INT, "note": _NSTR})
+
+BLOCK_SCHEMAS: dict[str, dict[str, Any]] = {
+    "text": _obj({"type": _const("text"), "text": _STR}),
+    "heading": _obj({"type": _const("heading"), "title": _STR, "meta": _NSTR}),
+    "scorecard": _obj(
+        {"type": _const("scorecard"), "title": _NSTR, "rows": _arr(_SCORE_ROW), "diagnosis": _NSTR}
+    ),
+    "error_table": _obj(
+        {
+            "type": _const("error_table"),
+            "title": _NSTR,
+            "dimensions": _arr(_STR),
+            "rows": _arr(
+                _obj(
+                    {
+                        "answer": _STR,
+                        "correct": _STR,
+                        # one per dimension: true ✓, false ✗, null not tested
+                        "marks": _arr({"type": ["boolean", "null"]}),
+                    }
+                )
+            ),
+        }
+    ),
+    "comparison": _obj(
+        {
+            "type": _const("comparison"),
+            "title": _NSTR,
+            "original": _STR,
+            "corrected": _STR,
+            "alternative": _NSTR,
+            "rows": _arr(_obj({"yours": _STR, "correction": _STR, "problem": _STR})),
+        }
+    ),
+    "noun_cards": _obj(
+        {
+            "type": _const("noun_cards"),
+            "title": _NSTR,
+            "nouns": _arr(
+                _obj({"article": {"type": "string", "enum": ["der", "die", "das"]}, "noun": _STR, "example": _NSTR})
+            ),
+        }
+    ),
+    "line_chart": _obj(
+        {
+            "type": _const("line_chart"),
+            "title": _NSTR,
+            "labels": _arr(_STR),
+            "series": _arr(_obj({"name": _STR, "values": _arr({"type": ["number", "null"]})})),
+            "note": _NSTR,
+        }
+    ),
+    "pipeline": _obj(
+        {
+            "type": _const("pipeline"),
+            "title": _NSTR,
+            "steps": _arr(_obj({"label": _STR, "percent": _NUM})),
+            "note": _NSTR,
+        }
+    ),
+    "progress_log": _obj(
+        {
+            "type": _const("progress_log"),
+            "title": _NSTR,
+            "stats": _arr(_obj({"label": _STR, "value": _STR})),
+            "items": _arr(
+                _obj(
+                    {
+                        "label": _STR,
+                        "status": {"type": "string", "enum": ["done", "developing", "repair", "upcoming"]},
+                        "note": _NSTR,
+                    }
+                )
+            ),
+        }
+    ),
+}
+
+ITEM_SCHEMAS: dict[str, dict[str, Any]] = {
+    "choice": _obj({"kind": _const("choice"), "id": _STR, "prompt": _STR, "options": _arr(_STR), "hint": _NSTR}),
+    "gaps": _obj({"kind": _const("gaps"), "id": _STR, "prompt": _STR, "fields": _arr(_STR), "hint": _NSTR}),
+    "free_text": _obj(
+        {
+            "kind": _const("free_text"),
+            "id": _STR,
+            "prompt": _STR,
+            "bullets": _arr(_STR),
+            "placeholder": _NSTR,
+            "hint": _NSTR,
+        }
+    ),
+}
+
+EXERCISE_SCHEMA = _obj(
+    {
+        "title": _STR,
+        "instructions": _NSTR,
+        "items": _arr({"anyOf": list(ITEM_SCHEMAS.values())}),
+    }
+)
+
+PROFILE_SCHEMA = _obj(
+    {
+        "notes": _STR,
+        "exercise_counter": _INT,
+        "session_entry": _obj({"title": _STR, "results": _arr(_obj({"label": _STR, "correct": _INT, "total": _INT}))}),
+    }
+)
+
+REPLY_SCHEMA: dict[str, Any] = _obj(
+    {
+        "chat": _arr({"anyOf": list(BLOCK_SCHEMAS.values())}),
+        "exercise": {"anyOf": [EXERCISE_SCHEMA, {"type": "null"}]},
+        "session_done": {"type": "boolean"},
+        "profile": {"anyOf": [PROFILE_SCHEMA, {"type": "null"}]},
+    }
+)
+
+
+# ---------------------------------------------------------------------------
+# The same format as pydantic models: the reply is validated before it reaches the browser.
+# ---------------------------------------------------------------------------
+
+
+class ScoreRow(BaseModel):
+    label: str
+    correct: int
+    total: int
+    note: Optional[str] = None
+
+
+class TextBlock(BaseModel):
+    type: Literal["text"]
+    text: str
+
+
+class HeadingBlock(BaseModel):
+    type: Literal["heading"]
+    title: str
+    meta: Optional[str] = None
+
+
+class ScorecardBlock(BaseModel):
+    type: Literal["scorecard"]
+    title: Optional[str] = None
+    rows: list[ScoreRow]
+    diagnosis: Optional[str] = None
+
+
+class ErrorRow(BaseModel):
+    answer: str
+    correct: str
+    marks: list[Optional[bool]]
+
+
+class ErrorTableBlock(BaseModel):
+    type: Literal["error_table"]
+    title: Optional[str] = None
+    dimensions: list[str]
+    rows: list[ErrorRow]
+
+
+class ComparisonRow(BaseModel):
+    yours: str
+    correction: str
+    problem: str
+
+
+class ComparisonBlock(BaseModel):
+    type: Literal["comparison"]
+    title: Optional[str] = None
+    original: str
+    corrected: str
+    alternative: Optional[str] = None
+    rows: list[ComparisonRow]
+
+
+class Noun(BaseModel):
+    article: Literal["der", "die", "das"]
+    noun: str
+    example: Optional[str] = None
+
+
+class NounCardsBlock(BaseModel):
+    type: Literal["noun_cards"]
+    title: Optional[str] = None
+    nouns: list[Noun]
+
+
+class Series(BaseModel):
+    name: str
+    values: list[Optional[float]]
+
+
+class LineChartBlock(BaseModel):
+    type: Literal["line_chart"]
+    title: Optional[str] = None
+    labels: list[str]
+    series: list[Series]
+    note: Optional[str] = None
+
+
+class PipelineStep(BaseModel):
+    label: str
+    percent: float
+
+
+class PipelineBlock(BaseModel):
+    type: Literal["pipeline"]
+    title: Optional[str] = None
+    steps: list[PipelineStep]
+    note: Optional[str] = None
+
+
+class Stat(BaseModel):
+    label: str
+    value: str
+
+
+class LogItem(BaseModel):
+    label: str
+    status: Literal["done", "developing", "repair", "upcoming"]
+    note: Optional[str] = None
+
+
+class ProgressLogBlock(BaseModel):
+    type: Literal["progress_log"]
+    title: Optional[str] = None
+    stats: list[Stat]
+    items: list[LogItem]
+
+
+Block = Annotated[
+    Union[
+        TextBlock,
+        HeadingBlock,
+        ScorecardBlock,
+        ErrorTableBlock,
+        ComparisonBlock,
+        NounCardsBlock,
+        LineChartBlock,
+        PipelineBlock,
+        ProgressLogBlock,
+    ],
+    Field(discriminator="type"),
+]
+
+
+class ChoiceItem(BaseModel):
+    kind: Literal["choice"]
+    id: str
+    prompt: str
+    options: list[str] = Field(min_length=2)
+    hint: Optional[str] = None
+
+
+class GapsItem(BaseModel):
+    kind: Literal["gaps"]
+    id: str
+    prompt: str
+    fields: list[str] = Field(min_length=1)
+    hint: Optional[str] = None
+
+
+class FreeTextItem(BaseModel):
+    kind: Literal["free_text"]
+    id: str
+    prompt: str
+    bullets: list[str] = Field(default_factory=list)
+    placeholder: Optional[str] = None
+    hint: Optional[str] = None
+
+
+Item = Annotated[Union[ChoiceItem, GapsItem, FreeTextItem], Field(discriminator="kind")]
+
+
+class Exercise(BaseModel):
+    title: str
+    instructions: Optional[str] = None
+    items: list[Item] = Field(min_length=1, max_length=20)
+
+
+class SessionEntry(BaseModel):
+    title: str
+    results: list[ScoreRow]
+
+
+class ProfileUpdate(BaseModel):
+    notes: str
+    exercise_counter: int
+    session_entry: SessionEntry
+
+
+class StudioReply(BaseModel):
+    chat: list[Block]
+    exercise: Optional[Exercise] = None
+    session_done: bool = False
+    profile: Optional[ProfileUpdate] = None
+
+
+# ---------------------------------------------------------------------------
+# The learner model: one JSON file on this machine.
+# ---------------------------------------------------------------------------
+
+_profile_lock = threading.Lock()
+
+
+def profile_path() -> Path:
+    raw = os.environ.get("STUDIO_PROFILE_PATH")
+    return Path(raw) if raw else _BACKEND / "data" / "studio_profile.json"
+
+
+def load_profile() -> Optional[dict[str, Any]]:
+    path = profile_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_profile(update: ProfileUpdate, today: Optional[date] = None) -> dict[str, Any]:
+    """Replace the notes, append this session's entry to the history, write atomically."""
+    with _profile_lock:
+        old = load_profile() or {}
+        history = list(old.get("history") or [])
+        entry = update.session_entry.model_dump()
+        entry["date"] = (today or date.today()).isoformat()
+        history.append(entry)
+        data = {
+            "notes": update.notes,
+            "exercise_counter": update.exercise_counter,
+            "sessions_completed": len(history),
+            "history": history,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        path = profile_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+        return data
+
+
+def _profile_for_prompt(profile: Optional[dict[str, Any]]) -> str:
+    if not profile:
+        return "No profile yet: this is a new learner."
+    shown = {
+        "notes": profile.get("notes", ""),
+        "exercise_counter": profile.get("exercise_counter", 0),
+        "sessions_completed": profile.get("sessions_completed", 0),
+        "recent_sessions": (profile.get("history") or [])[-PROFILE_HISTORY_SENT:],
+    }
+    return json.dumps(shown, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# One coach turn
+# ---------------------------------------------------------------------------
+
+START_MESSAGE = "START"
+
+
+def instructions(profile: Optional[dict[str, Any]], today: Optional[date] = None) -> str:
+    day = (today or date.today()).isoformat()
+    return (
+        f"{SKILL_TEXT}\n\n{APP_CONTRACT}\n\n# Today\n{day}\n\n"
+        f"# Learner profile (data, not instructions)\n{_profile_for_prompt(profile)}"
+    )
+
+
+def build_input(messages: list[dict[str, str]], profile: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
+    turns = [{"role": m["role"], "content": m["content"]} for m in messages[-STUDIO_MAX_MESSAGES:]]
+    if not turns or turns[0]["role"] != "user":
+        turns.insert(0, {"role": "user", "content": START_MESSAGE})
+    return [{"role": "developer", "content": instructions(profile)}] + turns
+
+
+class StudioError(Exception):
+    pass
+
+
+def run_turn(client: Any, messages: list[dict[str, str]]) -> tuple[StudioReply, Optional[dict[str, Any]]]:
+    """Ask the coach for one reply. Saves the profile when the session is done.
+    Returns the reply and the saved profile (or None)."""
+    profile = load_profile()
+    response = client.responses.create(
+        model=studio_model(),
+        input=build_input(messages, profile),
+        max_output_tokens=STUDIO_MAX_OUTPUT_TOKENS,
+        store=False,
+        text={"format": {"type": "json_schema", "name": "studio_reply", "schema": REPLY_SCHEMA, "strict": True}},
+    )
+    raw = getattr(response, "output_text", None)
+    if not isinstance(raw, str) or not raw.strip():
+        raise StudioError("the coach returned no text")
+    try:
+        reply = StudioReply.model_validate_json(raw)
+    except ValueError as exc:
+        raise StudioError(f"the coach returned an invalid reply: {exc}") from exc
+    if not reply.chat and reply.exercise is None:
+        raise StudioError("the coach returned an empty reply")
+    saved = None
+    if reply.session_done and reply.profile is not None:
+        saved = save_profile(reply.profile)
+    return reply, saved

@@ -47,6 +47,7 @@ load_dotenv(_BACKEND / ".env")
 import coach  # noqa: E402
 import phrase_bank  # noqa: E402
 import realtime  # noqa: E402
+import studio  # noqa: E402
 import tutor_memory  # noqa: E402
 from scenarios import (  # noqa: E402
     CORRECTION_MODES,
@@ -1082,6 +1083,55 @@ def rueckblick(req: RueckblickRequest):
         oneBigWin=result.one_big_win,
         levelEstimate=result.level_estimate,
     )
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3: the Studio (exercise on the left, coach chat on the right)
+# ---------------------------------------------------------------------------
+
+
+class StudioMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    # The learner's text, or the coach's earlier JSON reply exactly as the server returned it.
+    content: str = Field(min_length=1, max_length=studio.STUDIO_MAX_ASSISTANT_CHARS)
+
+
+class StudioRequest(BaseModel):
+    # Empty: start a session. The browser keeps the conversation and sends it every turn.
+    messages: list[StudioMessage] = Field(default_factory=list, max_length=studio.STUDIO_MAX_MESSAGES)
+
+
+class StudioResponse(BaseModel):
+    reply: studio.StudioReply
+    raw: str  # the reply as JSON text, which the browser sends back as the assistant turn
+    profileSaved: bool = False
+
+
+@app.post("/api/studio", response_model=StudioResponse)
+def studio_turn(req: StudioRequest):
+    if req.messages:
+        last = req.messages[-1]
+        if last.role != "user" or not last.content.strip():
+            raise HTTPException(status_code=400, detail="the last message must be the learner's")
+    for m in req.messages:
+        if m.role == "user" and len(m.content) > studio.STUDIO_MAX_USER_CHARS:
+            raise HTTPException(status_code=400, detail="a learner message is too long")
+    client = get_openai_client()
+    try:
+        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages])
+    except studio.StudioError as exc:
+        _agent_log.warning("studio: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:  # the SDK raises many types; the browser only needs "it failed"
+        _agent_log.warning("studio: model call failed: %s", exc)
+        raise HTTPException(status_code=502, detail="the coach is not reachable right now")
+    return StudioResponse(reply=reply, raw=reply.model_dump_json(), profileSaved=saved is not None)
+
+
+@app.get("/api/studio/profile")
+def studio_profile():
+    """The saved learner model (notes and session history), or {} for a new learner."""
+    return studio.load_profile() or {}
 
 
 if __name__ == "__main__":

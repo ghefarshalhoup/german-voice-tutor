@@ -4,6 +4,7 @@
  *   #/        Home
  *   #/chat    Chat path (start → conversation)
  *   #/stimme  Voice path (start → call → Rückblick)
+ *   #/studio  Studio: Übung on the left, coach on the right (Milestone 3)
  *   #/alt     the original single-screen tutor, unchanged
  */
 
@@ -12,6 +13,7 @@ import { GermanTutorScreen } from '../components/GermanTutorScreen';
 import { Home } from './screens/Home';
 import { ChatFlow } from './screens/ChatFlow';
 import { StimmeFlow } from './screens/StimmeFlow';
+import { StudioScreen } from './studio/StudioScreen';
 import { routeFromHash, type Route } from './router';
 
 export function App() {
@@ -30,6 +32,7 @@ export function App() {
       {route === 'home' && <Home />}
       {route === 'chat' && <ChatFlow />}
       {route === 'stimme' && <StimmeFlow />}
+      {route === 'studio' && <StudioScreen />}
     </div>
   );
 }

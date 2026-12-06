@@ -8,6 +8,7 @@ import { App } from './app/App';
 import './styles.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/studio.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root not found');

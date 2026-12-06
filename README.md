@@ -144,6 +144,33 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
   `window.__erAudioLog` (`console.table(window.__erAudioLog)`). Off in production builds;
   set `VITE_AUDIO_LOG=0` to turn it off in dev.
 
+## Milestone 3: Studio
+
+`#/studio` puts the exercise (Übung) on the left and the coach on the right. The coach follows
+the Adaptive Learning Studio skill (`backend/studio_skill.md`) plus a short app contract in
+`backend/studio.py`:
+
+1. It talks first: what was practised last time, and two or three options for today.
+2. Learner and coach agree on the scope, the style (choice or gaps; free text for production)
+   and the length. The coach then puts the first Übung on the left.
+3. **Abgeben** sends the answers to the coach. It grades them and answers in the chat with
+   visuals (scorecard, error table, comparison, noun cards, line chart, pipeline), then
+   chooses the next Übung from that result.
+4. At the end (Sitzung beenden, or when the scope is done) it gives the Rückblick and rewrites
+   the learner profile.
+
+- `POST /api/studio` takes the whole conversation (empty to start) and returns one reply:
+  `{ chat: blocks[], exercise | null, session_done, profile | null }`, enforced with
+  Structured Outputs and validated again on the server. Model: `STUDIO_MODEL` (default
+  `gpt-6.2-sol`).
+- The conversation is the session model. It lives in the browser (localStorage, so a reload
+  resumes the session).
+- The learner model is one JSON file on this machine, `backend/data/studio_profile.json`
+  (`STUDIO_PROFILE_PATH` to move it): the coach's notes, the Übung counter and the scores of
+  every session for the trend charts. `GET /api/studio/profile` returns it.
+- The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
+  ChatGPT conversation.
+
 ## Tests
 
 ```bash
@@ -182,6 +209,8 @@ src/
 backend/
   server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback, chat, Rückblick
   coach.py         Milestone 2: chat coach prompt, call moods and lengths
+  studio.py        Milestone 3: Studio coach contract, reply schema, learner profile
+  studio_skill.md  the Adaptive Learning Studio skill the coach follows
   realtime.py      Realtime session config and the client-secret request
   phrase_bank.py   SQLite phrase bank, idempotent per tool call
   voice_agent.py   (v1) LiveKit Agents worker: STT -> LLM -> TTS

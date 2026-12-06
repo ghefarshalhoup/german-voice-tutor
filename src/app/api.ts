@@ -1,6 +1,7 @@
 /** Calls to the FastAPI backend for the Milestone 2 screens. */
 
 import type { ChatMessage } from '../voice/tutorSession';
+import type { StudioResponse } from './studio/types';
 
 export type Topic = 'artikel' | 'satzbau' | 'wortschatz';
 export type Mood = 'locker' | 'geduldig' | 'streng';
@@ -44,6 +45,11 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 export async function sendChat(topic: Topic, messages: ChatMessage[]): Promise<string> {
   const body = await postJson<{ reply: string }>('/api/chat', { topic, messages });
   return body.reply;
+}
+
+/** One Studio turn: the whole conversation so far (empty to start a session). */
+export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>) {
+  return postJson<StudioResponse>('/api/studio', { messages });
 }
 
 export interface Correction {
