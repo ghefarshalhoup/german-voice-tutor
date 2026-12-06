@@ -47,6 +47,38 @@ export async function sendChat(topic: Topic, messages: ChatMessage[]): Promise<s
   return body.reply;
 }
 
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(String(response.status));
+  return (await response.json()) as T;
+}
+
+/** The Studio learner profile as saved by backend/studio.py ({} for a new learner). */
+export interface StudioProfile {
+  notes?: string;
+  skills?: { label: string; status: 'unknown' | 'developing' | 'independent' | 'retained'; evidence: string }[];
+  next_step?: string | null;
+  next_review?: string | null;
+  exercise_counter?: number;
+  sessions_completed?: number;
+  history?: { title: string; date: string; results: { label: string; correct: number; total: number }[] }[];
+  updated_at?: string;
+}
+
+export interface SavedPhrase {
+  id: number;
+  phrase: string;
+  meaning: string;
+  createdAt: string;
+}
+
+export const fetchProfile = () => getJson<StudioProfile>('/api/studio/profile');
+
+export const fetchPhrases = () => getJson<{ phrases: SavedPhrase[] }>('/voice/phrases').then((r) => r.phrases);
+
+/** Start over in the Studio. The server keeps the old profile as a backup file. */
+export const resetProfile = () => postJson<{ ok: boolean; backup: string | null }>('/api/studio/profile/reset', {});
+
 /** One Studio turn: the whole conversation so far (empty to start a session). */
 export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>) {
   return postJson<StudioResponse>('/api/studio', { messages });

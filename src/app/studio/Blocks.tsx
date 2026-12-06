@@ -7,7 +7,7 @@ import { Fragment, type ReactNode } from 'react';
 import type { Block, ScoreRow } from './types';
 
 /** **bold** inside plain text; everything else stays text (no HTML from the model). */
-function rich(text: string): ReactNode {
+export function rich(text: string): ReactNode {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, i) =>
     part.startsWith('**') && part.endsWith('**') && part.length > 4 ? (

@@ -116,7 +116,7 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 |---|---|
 | `#/` | Home: Studio or Stimme, and Profil in the corner |
 | `#/studio` | the Studio: worksheet and coach (see below) |
-| `#/profil` | the learner profile (a placeholder until Milestone 4 step 3) |
+| `#/profil` | what the app saved: next step and review date, skills, Studio sessions, phrases saved in calls, Profil zurücksetzen |
 | `#/chat` | not on Home any more: „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
 | `#/stimme` | mood (locker / geduldig / streng), length (5 / 10 / 15 Min) and voice (weiblich / männlich), the call, then the Rückblick |
 | `#/alt` | not on Home any more: the original screen |
@@ -174,7 +174,8 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
 - The learner model is one JSON file on this machine, `backend/data/studio_profile.json`
   (`STUDIO_PROFILE_PATH` to move it): the coach's notes, each skill with its status and
   evidence, the next step and review date, the Übung counter and the scores of every session
-  for the trend charts. `GET /api/studio/profile` returns it.
+  for the trend charts. `GET /api/studio/profile` returns it; `POST /api/studio/profile/reset`
+  starts over and keeps the old file next to it as `studio_profile.backup-<time>.json`.
 - Earlier rounds stay reachable with ← / →, the dots, or a swipe, with their answers and
   corrections. The rounds are derived from the conversation (`src/app/studio/pages.ts`);
   nothing extra is stored.

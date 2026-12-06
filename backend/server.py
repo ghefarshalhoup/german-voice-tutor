@@ -1134,6 +1134,13 @@ def studio_profile():
     return studio.load_profile() or {}
 
 
+@app.post("/api/studio/profile/reset")
+def studio_profile_reset():
+    """Profil zurücksetzen: the next Studio session starts as a new learner. The old profile
+    stays on disk as a backup; saved phrases are not touched."""
+    return {"ok": True, "backup": studio.reset_profile()}
+
+
 if __name__ == "__main__":
     import uvicorn
 

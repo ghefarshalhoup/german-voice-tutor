@@ -274,6 +274,28 @@ class StudioRouteTest(unittest.TestCase):
         self.assertIsNone(res.json()["reply"]["profile"])
         self.assertIsNone(studio.load_profile())
 
+    def test_reset_keeps_a_backup_and_starts_over(self) -> None:
+        self.assertEqual(self.http.post("/api/studio/profile/reset").json(), {"ok": True, "backup": None})
+        history = [
+            {"role": "assistant", "content": json.dumps(LESSON)},
+            {"role": "user", "content": "Ich möchte die Sitzung jetzt beenden."},
+        ]
+        self.assertEqual(self.post(_client(EVALUATION), history).status_code, 200)
+        self.assertIsNotNone(studio.load_profile())
+
+        res = self.http.post("/api/studio/profile/reset").json()
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["backup"].startswith("profile.backup-"))
+        self.assertIsNone(studio.load_profile())
+        self.assertEqual(self.http.get("/api/studio/profile").json(), {})
+        backup = json.loads((Path(self.tmp.name) / res["backup"]).read_text(encoding="utf-8"))
+        self.assertEqual(backup["exercise_counter"], 31)
+
+        # A new session starts as a new learner.
+        fake = _client(GREETING)
+        self.post(fake, [])
+        self.assertIn("new learner", fake.responses.create.call_args.kwargs["input"][0]["content"])
+
     def test_conversation_starting_with_the_coach_gets_the_start_turn(self) -> None:
         fake = _client(GREETING)
         self.post(fake, [{"role": "assistant", "content": json.dumps(GREETING)}, {"role": "user", "content": "Hallo"}])

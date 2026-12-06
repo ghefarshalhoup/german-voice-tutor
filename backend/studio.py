@@ -589,6 +589,19 @@ def save_profile(update: ProfileUpdate, today: Optional[date] = None) -> dict[st
         return data
 
 
+def reset_profile() -> Optional[str]:
+    """Start over as a new learner. The old file is kept next to it as a dated backup, never
+    deleted. Returns the backup's file name, or None when there was no profile."""
+    with _profile_lock:
+        path = profile_path()
+        if not path.exists():
+            return None
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = path.with_name(f"{path.stem}.backup-{stamp}{path.suffix}")
+        path.replace(backup)
+        return backup.name
+
+
 def _profile_for_prompt(profile: Optional[dict[str, Any]]) -> str:
     if not profile:
         return "No profile yet: this is a new learner."

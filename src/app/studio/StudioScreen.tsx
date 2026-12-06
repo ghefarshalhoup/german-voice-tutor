@@ -315,6 +315,9 @@ export function StudioScreen() {
 
           {done ? (
             <div className="st-chat__end">
+              <button type="button" className="er-link" onClick={() => navigate('profil')}>
+                Profil ansehen
+              </button>
               <Button onClick={newSession}>Neue Sitzung</Button>
             </div>
           ) : (
