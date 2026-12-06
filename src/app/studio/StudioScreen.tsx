@@ -7,8 +7,9 @@
  * A session is several Übungen in a row. After Abgeben the coach grades the round (✓/✗ on the
  * worksheet, a short score in the chat) and already sends the next Übung; the worksheet stays
  * on the graded round until "Weiter". Only "Sitzung beenden" ends the session with a Rückblick:
- * the button sends a SITZUNG BEENDEN message, the one message the server lets end a session, and
- * "Profil gespeichert" shows only when the server confirms it wrote the profile.
+ * the button sends its turn with a finish id (a request field typed text cannot set), a retry
+ * reuses that id so the session is saved once, and "Profil gespeichert" shows only when the
+ * server confirms it wrote the profile.
  * Earlier rounds stay reachable with the pager, the arrow keys or a swipe.
  *
  * The conversation lives in the browser and in localStorage (a reload resumes the session);
@@ -21,14 +22,20 @@ import { navigate } from '../router';
 import { BackLink, Button } from '../ui';
 import { BlockView } from './Blocks';
 import { ExercisePanel, answersMessage, type ExerciseState } from './ExercisePanel';
-import { FINISH_PREFIX, deriveRounds, isAnswersTurn, isFinishTurn, roundLabel, type Round } from './pages';
+import { deriveRounds, isAnswersTurn, isFinishTurn, roundLabel, type Round } from './pages';
 import type { Answers, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
 const MAX_MESSAGE_CHARS = 2000;
-const FINISH_MESSAGE = `${FINISH_PREFIX}\nIch möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.`;
+const FINISH_MESSAGE = 'Ich möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.';
 const SWIPE_PX = 60;
 const WHEEL_PX = 90;
+
+function newFinishId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 interface Saved {
   turns: StudioTurn[];
@@ -134,7 +141,12 @@ export function StudioScreen() {
     setPending(true);
     setFailed(null);
     try {
-      const res = await sendStudio(history.map(({ role, content }) => ({ role, content })));
+      // A finish (or its retry) sends the button's id; any other turn sends none.
+      const finishId = history[history.length - 1]?.finishId;
+      const res = await sendStudio(
+        history.map(({ role, content }) => ({ role, content })),
+        finishId,
+      );
       setTurns([...history, { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved }]);
     } catch {
       setFailed(history);
@@ -151,9 +163,9 @@ export function StudioScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const say = (content: string, display?: string) => {
+  const say = (content: string, display?: string, finishId?: string) => {
     if (pending) return;
-    const history = [...turnsRef.current, { role: 'user' as const, content, display }];
+    const history = [...turnsRef.current, { role: 'user' as const, content, display, finishId }];
     setTurns(history);
     void ask(history);
   };
@@ -367,7 +379,7 @@ export function StudioScreen() {
                 </button>
               </form>
               {rounds.length > 0 && (
-                <button type="button" className="er-link st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE)}>
+                <button type="button" className="er-link st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE, 'Sitzung beenden', newFinishId())}>
                   Sitzung beenden
                 </button>
               )}

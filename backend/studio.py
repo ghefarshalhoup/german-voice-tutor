@@ -82,8 +82,8 @@ German.
      "Sitzung beenden", and still give the next Übung.
 4. QUESTIONS while an exercise is open: answer them in the chat; `exercise` null keeps the
    current exercise on screen. If your answer gives away an item, grade that item as assisted.
-5. FINISH only when the learner's message starts with "SITZUNG BEENDEN" (the app's
-   "Sitzung beenden" button sends it). If the learner writes in the chat that they want to stop,
+5. FINISH only when the learner's message starts with "SITZUNG BEENDEN" (only the app's
+   "Sitzung beenden" button can send it; text the learner types never starts with it). If the learner writes in the chat that they want to stop,
    do not finish: tell them to press **Sitzung beenden**. The finish is the session Rückblick: `heading`, a `scorecard` over the whole session, a
    `line_chart` across this session's Übungen (only with two or more), a `progress_log` of the
    competencies, and a `text` with the strategy and one personalised next step. Set
@@ -564,10 +564,21 @@ def load_profile() -> Optional[dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
-def save_profile(update: ProfileUpdate, today: Optional[date] = None) -> dict[str, Any]:
-    """Replace the notes, append this session's entry to the history, write atomically."""
+FINISH_IDS_KEPT = 50
+
+
+def save_profile(update: ProfileUpdate, today: Optional[date] = None, finish_id: Optional[str] = None) -> dict[str, Any]:
+    """Replace the notes, append this session's entry to the history, write atomically.
+
+    finish_id: the id of the "Sitzung beenden" request. A retry of a finish that was already
+    written (the browser missed the reply) changes nothing and returns the profile as it is."""
     with _profile_lock:
         old = load_profile() or {}
+        finish_ids = list(old.get("finish_ids") or [])
+        if finish_id is not None and finish_id in finish_ids:
+            return old
+        if finish_id is not None:
+            finish_ids = (finish_ids + [finish_id])[-FINISH_IDS_KEPT:]
         history = list(old.get("history") or [])
         entry = update.session_entry.model_dump()
         entry["date"] = (today or date.today()).isoformat()
@@ -580,6 +591,7 @@ def save_profile(update: ProfileUpdate, today: Optional[date] = None) -> dict[st
             "exercise_counter": update.exercise_counter,
             "sessions_completed": len(history),
             "history": history,
+            "finish_ids": finish_ids,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         path = profile_path()
@@ -623,13 +635,10 @@ def _profile_for_prompt(profile: Optional[dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 START_MESSAGE = "START"
-# The app's "Sitzung beenden" button. Only a learner message that starts with it may end a
-# session, so the coach can never end one on its own (and never claim a profile it did not send).
+# The app's "Sitzung beenden" button sends its request with a finish id (a field next to the
+# messages, which typed text cannot set). Only then does the server put this marker in front of
+# the last learner turn, and only then may the reply end the session and save the profile.
 FINISH_PREFIX = "SITZUNG BEENDEN"
-
-
-def finish_requested(messages: list[dict[str, str]]) -> bool:
-    return bool(messages) and messages[-1]["role"] == "user" and messages[-1]["content"].startswith(FINISH_PREFIX)
 
 
 def instructions(profile: Optional[dict[str, Any]], today: Optional[date] = None) -> str:
@@ -640,8 +649,20 @@ def instructions(profile: Optional[dict[str, Any]], today: Optional[date] = None
     )
 
 
-def build_input(messages: list[dict[str, str]], profile: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
-    turns = [{"role": m["role"], "content": m["content"]} for m in messages[-STUDIO_MAX_MESSAGES:]]
+def _learner_text(content: str) -> str:
+    """Typed text that imitates the button's marker is quoted, so it reads as chat."""
+    return f"(Chat) {content}" if content.lstrip().upper().startswith(FINISH_PREFIX) else content
+
+
+def build_input(
+    messages: list[dict[str, str]], profile: Optional[dict[str, Any]], finishing: bool = False
+) -> list[dict[str, Any]]:
+    turns = [
+        {"role": m["role"], "content": _learner_text(m["content"]) if m["role"] == "user" else m["content"]}
+        for m in messages[-STUDIO_MAX_MESSAGES:]
+    ]
+    if finishing and turns and turns[-1]["role"] == "user":
+        turns[-1]["content"] = f"{FINISH_PREFIX}\n{messages[-1]['content']}"
     if not turns or turns[0]["role"] != "user":
         turns.insert(0, {"role": "user", "content": START_MESSAGE})
     return [{"role": "developer", "content": instructions(profile)}] + turns
@@ -651,13 +672,17 @@ class StudioError(Exception):
     pass
 
 
-def run_turn(client: Any, messages: list[dict[str, str]]) -> tuple[StudioReply, Optional[dict[str, Any]]]:
-    """Ask the coach for one reply. Saves the profile when the session is done.
+def run_turn(
+    client: Any, messages: list[dict[str, str]], finish_id: Optional[str] = None
+) -> tuple[StudioReply, Optional[dict[str, Any]]]:
+    """Ask the coach for one reply. With a finish_id (the "Sitzung beenden" button) the reply
+    must end the session and its profile is saved, once per finish_id.
     Returns the reply and the saved profile (or None)."""
+    finishing = finish_id is not None
     profile = load_profile()
     response = client.responses.create(
         model=studio_model(),
-        input=build_input(messages, profile),
+        input=build_input(messages, profile, finishing),
         max_output_tokens=STUDIO_MAX_OUTPUT_TOKENS,
         store=False,
         text={"format": {"type": "json_schema", "name": "studio_reply", "schema": REPLY_SCHEMA, "strict": True}},
@@ -671,12 +696,11 @@ def run_turn(client: Any, messages: list[dict[str, str]]) -> tuple[StudioReply, 
         raise StudioError(f"the coach returned an invalid reply: {exc}") from exc
     if not reply.chat and reply.exercise is None:
         raise StudioError("the coach returned an empty reply")
-    finishing = finish_requested(messages)
     if reply.session_done and not finishing:
         # The coach tried to end the session by itself: the session goes on.
         reply = reply.model_copy(update={"session_done": False, "profile": None})
     reply = apply_guards(reply)
     if finishing and (not reply.session_done or reply.profile is None):
         raise StudioError("the coach did not finish the session with a profile")
-    saved = save_profile(reply.profile) if finishing and reply.profile is not None else None
+    saved = save_profile(reply.profile, finish_id=finish_id) if finishing and reply.profile is not None else None
     return reply, saved

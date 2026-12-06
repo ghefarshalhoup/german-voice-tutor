@@ -1099,6 +1099,9 @@ class StudioMessage(BaseModel):
 class StudioRequest(BaseModel):
     # Empty: start a session. The browser keeps the conversation and sends it every turn.
     messages: list[StudioMessage] = Field(default_factory=list, max_length=studio.STUDIO_MAX_MESSAGES)
+    # Set only by the "Sitzung beenden" button: this turn ends the session. The same id on a
+    # retry never saves the session twice.
+    finishId: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
 
 class StudioResponse(BaseModel):
@@ -1113,12 +1116,14 @@ def studio_turn(req: StudioRequest):
         last = req.messages[-1]
         if last.role != "user" or not last.content.strip():
             raise HTTPException(status_code=400, detail="the last message must be the learner's")
+    if req.finishId is not None and not req.messages:
+        raise HTTPException(status_code=400, detail="nothing to finish")
     for m in req.messages:
         if m.role == "user" and len(m.content) > studio.STUDIO_MAX_USER_CHARS:
             raise HTTPException(status_code=400, detail="a learner message is too long")
     client = get_openai_client()
     try:
-        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages])
+        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages], finish_id=req.finishId)
     except studio.StudioError as exc:
         _agent_log.warning("studio: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

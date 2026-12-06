@@ -79,9 +79,12 @@ export const fetchPhrases = () => getJson<{ phrases: SavedPhrase[] }>('/voice/ph
 /** Start over in the Studio. The server keeps the old profile as a backup file. */
 export const resetProfile = () => postJson<{ ok: boolean; backup: string | null }>('/api/studio/profile/reset', {});
 
-/** One Studio turn: the whole conversation so far (empty to start a session). */
-export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>) {
-  return postJson<StudioResponse>('/api/studio', { messages });
+/**
+ * One Studio turn: the whole conversation so far (empty to start a session). finishId is set
+ * only by the "Sitzung beenden" button; a retry sends the same id, so the session is saved once.
+ */
+export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>, finishId?: string) {
+  return postJson<StudioResponse>('/api/studio', finishId ? { messages, finishId } : { messages });
 }
 
 export interface Correction {

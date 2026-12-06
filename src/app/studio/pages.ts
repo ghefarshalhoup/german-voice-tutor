@@ -24,11 +24,9 @@ export function isAnswersTurn(turn: StudioTurn): boolean {
   return turn.role === 'user' && turn.content.startsWith(ANSWERS_PREFIX);
 }
 
-/** The "Sitzung beenden" button's message. Only it can end a session (backend/studio.py). */
-export const FINISH_PREFIX = 'SITZUNG BEENDEN';
-
+/** The "Sitzung beenden" button's turn: it carries a finish id, which typed text never has. */
 export function isFinishTurn(turn: StudioTurn): boolean {
-  return turn.role === 'user' && turn.content.startsWith(FINISH_PREFIX);
+  return turn.role === 'user' && !!turn.finishId;
 }
 
 export interface Derived {

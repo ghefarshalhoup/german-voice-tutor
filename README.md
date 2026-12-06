@@ -170,10 +170,13 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
   (default `gpt-6.2-sol`).
 - Guards in code (`apply_guards`): charts with fewer than two points are dropped, scores are
   kept between 0 and the total, and a profile is only saved at the end of a session.
-- Only the **Sitzung beenden** button ends a session: it sends a message that starts with
-  `SITZUNG BEENDEN`, and the server ignores a finish the coach sends at any other time. A
-  finish without a profile is an error the browser can retry; „Profil gespeichert“ appears
-  only when the server confirms the write.
+- Only the **Sitzung beenden** button ends a session. It sends a separate `finishId` with the
+  request; text typed in the chat never ends a session, even if it starts with
+  `SITZUNG BEENDEN`. The server ignores a finish the coach sends at any other time. A finish
+  without a profile is an error the browser can retry; „Profil gespeichert“ appears only when
+  the server confirms the write.
+- A retry sends the same `finishId` again, and the server saves each finish id only once, so
+  a reply lost on the way back never counts the session twice.
 - A reload while the coach is still grading (or after a failed request) brings the retry back:
   „Erneut senden“ on the worksheet, „Erneut versuchen“ in the chat.
 - The conversation is the session model. It lives in the browser (localStorage, so a reload

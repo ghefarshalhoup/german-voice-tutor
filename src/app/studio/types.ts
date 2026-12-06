@@ -93,6 +93,8 @@ export interface StudioTurn {
   content: string;
   display?: string;
   reply?: StudioReply;
+  /** Learner turns: set by the "Sitzung beenden" button, kept for a retry of the same finish. */
+  finishId?: string;
   /** Coach turns: the server confirmed it wrote the learner profile with this reply. */
   profileSaved?: boolean;
 }

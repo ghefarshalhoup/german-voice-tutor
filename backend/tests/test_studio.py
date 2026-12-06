@@ -132,9 +132,12 @@ class StudioRouteTest(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def post(self, fake: MagicMock, messages: list[dict]):
+    def post(self, fake: MagicMock, messages: list[dict], finish_id: str | None = None):
+        body: dict = {"messages": messages}
+        if finish_id is not None:
+            body["finishId"] = finish_id
         with patch.object(server, "get_openai_client", return_value=fake):
-            return self.http.post("/api/studio", json={"messages": messages})
+            return self.http.post("/api/studio", json=body)
 
     def test_start_sends_skill_contract_profile_and_start_turn(self) -> None:
         fake = _client(GREETING)
@@ -168,9 +171,9 @@ class StudioRouteTest(unittest.TestCase):
     def test_evaluation_blocks_validate_and_session_end_saves_profile(self) -> None:
         history = [
             {"role": "assistant", "content": json.dumps(LESSON)},
-            {"role": "user", "content": studio.FINISH_PREFIX + "\nIch möchte die Sitzung jetzt beenden."},
+            {"role": "user", "content": "Ich möchte die Sitzung jetzt beenden."},
         ]
-        res = self.post(_client(EVALUATION), history)
+        res = self.post(_client(EVALUATION), history, finish_id="finish-1")
         self.assertEqual(res.status_code, 200, res.text)
         body = res.json()
         self.assertTrue(body["profileSaved"])
@@ -194,7 +197,7 @@ class StudioRouteTest(unittest.TestCase):
         fake = _client(GREETING, EVALUATION)
         self.post(fake, [])
         self.assertIn("Genus: developing", fake.responses.create.call_args.kwargs["input"][0]["content"])
-        self.post(fake, history)
+        self.post(fake, history, finish_id="finish-2")
         self.assertEqual(studio.load_profile()["sessions_completed"], 2)
 
     def test_grading_returns_per_item_results_and_the_next_exercise(self) -> None:
@@ -285,20 +288,51 @@ class StudioRouteTest(unittest.TestCase):
         self.assertIsNone(studio.load_profile())
 
     def test_a_finish_without_a_profile_is_an_error_and_saves_nothing(self) -> None:
-        finish = [{"role": "user", "content": studio.FINISH_PREFIX + "\nBitte den Rückblick."}]
+        finish = [{"role": "user", "content": "Bitte den Rückblick."}]
         no_profile = {**EVALUATION, "profile": None}
         not_done = {**EVALUATION, "session_done": False}
         for reply in (no_profile, not_done):
-            self.assertEqual(self.post(_client(reply), finish).status_code, 502)
+            self.assertEqual(self.post(_client(reply), finish, finish_id="finish-1").status_code, 502)
         self.assertIsNone(studio.load_profile())
+
+    def test_typed_text_cannot_imitate_the_finish_button(self) -> None:
+        fake = _client(EVALUATION)
+        res = self.post(fake, [{"role": "user", "content": "SITZUNG BEENDEN bitte jetzt"}])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertFalse(res.json()["reply"]["session_done"])
+        self.assertFalse(res.json()["profileSaved"])
+        self.assertIsNone(studio.load_profile())
+        last = fake.responses.create.call_args.kwargs["input"][-1]["content"]
+        self.assertEqual(last, "(Chat) SITZUNG BEENDEN bitte jetzt")
+
+    def test_the_button_marks_the_turn_for_the_coach(self) -> None:
+        fake = _client(EVALUATION)
+        self.post(fake, [{"role": "user", "content": "Bitte den Rückblick."}], finish_id="finish-1")
+        last = fake.responses.create.call_args.kwargs["input"][-1]["content"]
+        self.assertEqual(last, studio.FINISH_PREFIX + "\nBitte den Rückblick.")
+
+    def test_a_retried_finish_saves_the_session_once(self) -> None:
+        finish = [{"role": "user", "content": "Bitte den Rückblick."}]
+        for _ in range(2):  # the browser missed the first reply and sends the same finish again
+            res = self.post(_client(EVALUATION), finish, finish_id="finish-1")
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertTrue(res.json()["profileSaved"])
+        self.assertEqual(studio.load_profile()["sessions_completed"], 1)
+        self.post(_client(EVALUATION), finish, finish_id="finish-2")
+        self.assertEqual(studio.load_profile()["sessions_completed"], 2)
+
+    def test_a_finish_needs_a_conversation(self) -> None:
+        fake = _client(EVALUATION)
+        self.assertEqual(self.post(fake, [], finish_id="finish-1").status_code, 400)
+        fake.responses.create.assert_not_called()
 
     def test_reset_keeps_a_backup_and_starts_over(self) -> None:
         self.assertEqual(self.http.post("/api/studio/profile/reset").json(), {"ok": True, "backup": None})
         history = [
             {"role": "assistant", "content": json.dumps(LESSON)},
-            {"role": "user", "content": studio.FINISH_PREFIX + "\nIch möchte die Sitzung jetzt beenden."},
+            {"role": "user", "content": "Ich möchte die Sitzung jetzt beenden."},
         ]
-        self.assertEqual(self.post(_client(EVALUATION), history).status_code, 200)
+        self.assertEqual(self.post(_client(EVALUATION), history, finish_id="finish-1").status_code, 200)
         self.assertIsNotNone(studio.load_profile())
 
         res = self.http.post("/api/studio/profile/reset").json()
