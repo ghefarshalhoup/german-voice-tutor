@@ -102,7 +102,8 @@ npm run dev                                          # web app on http://localho
 backend/.venv/Scripts/python backend/server.py       # API on http://127.0.0.1:8787
 ```
 
-Open http://localhost:5173. The start page offers **Chat** and **Stimme** (Milestone 2, below).
+Open http://localhost:5173. The start page offers **Studio** and **Stimme**, with **Profil** in
+the corner (Milestone 4, below).
 The original single-screen tutor is still at http://localhost:5173/#/alt (press
 **Sprich mit mir**). Saved phrases: http://localhost:5173/voice/phrases
 
@@ -183,6 +184,25 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
 - The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
   ChatGPT conversation.
 
+## Milestone 4: one finished app
+
+One app with two ways to practise and one place to see what was saved:
+
+- **Home** (`#/`): Studio („Mit dem Coach üben“), Stimme („Deutsch sprechen“), Profil in the
+  top-right corner. Chat and the original screen are off Home; `#/chat` and `#/alt` still work.
+- **Studio** (`#/studio`): see above. Corrections appear on the worksheet, a session runs as
+  many Übungen as you like, and only Sitzung beenden ends it.
+- **Stimme** (`#/stimme`): one „Gespräch starten“ button; mood, length and voice behind
+  „Einstellungen“ (remembered). During the call: one indicator (Coach spricht / Du sprichst),
+  Stumm, Untertitel, Auflegen, and a short note when the coach saves a phrase. The Rückblick
+  lists the phrases saved in the call.
+- **Profil** (`#/profil`): the next step and review date, each skill with its status, every
+  Studio session with its scores, and the phrases saved in calls. „Profil zurücksetzen“ starts
+  the Studio over and keeps the old file as a backup.
+
+Milestone 4 is done when you can finish a Studio session, make a call and save a phrase, then
+reload and find both in Profil.
+
 ## Tests
 
 ```bash
@@ -193,7 +213,8 @@ cd backend
 The tests cover the tutor configuration and prompt building, the Realtime session request
 (prompt, voice, tool, errors), the phrase bank (retries with the same call id, concurrent
 retries, the same phrase from a new call), request validation, feedback parsing, the memory
-notes, and the Piper adapter.
+notes, the Piper adapter, and the Studio (the strict reply schema, per-item results, the
+guards against one-point charts and impossible scores, saving and resetting the profile).
 
 `scripts/session-harness.mts` drives the real `tutorSession.ts` with a fake WebRTC peer and a
 fake OpenAI, against the running API: greeting, a turn, an interruption, a `save_phrase` call
@@ -207,21 +228,20 @@ npx tsx scripts/session-harness.mts      # with the API running on port 8787
 npx tsx scripts/m2-call-harness.mts      # no API needed
 ```
 
- and error handling, the memory notes, and the Piper adapter.
-
 ## Project layout
 
 ```
 src/
-  app/                              Milestone 2: Home, Chat, Stimme, Rückblick (hash routes)
-  styles/tokens.css                 design tokens for the Milestone 2 screens
+  app/screens/                      Home, Stimme (start, call, Rückblick), Profil, Chat (hash routes)
+  app/studio/                       the Studio: screen, worksheet, chat blocks, rounds
+  styles/tokens.css                 design tokens; app.css and studio.css use only these
   voice/audioDebug.ts               dev-only turn-taking log
   components/GermanTutorScreen.tsx  the original UI (#/alt): setup, live conversation, feedback, prompt console
   voice/tutorSession.ts             Realtime WebRTC call, transcript, tools, farewell
 backend/
   server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback, chat, Rückblick
   coach.py         Milestone 2: chat coach prompt, call moods and lengths
-  studio.py        Milestone 3: Studio coach contract, reply schema, learner profile
+  studio.py        Studio coach contract, reply schema, guards, learner profile and reset
   studio_skill.md  the Adaptive Learning Studio skill the coach follows
   realtime.py      Realtime session config and the client-secret request
   phrase_bank.py   SQLite phrase bank, idempotent per tool call
