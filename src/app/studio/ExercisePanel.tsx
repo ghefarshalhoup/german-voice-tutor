@@ -21,6 +21,8 @@ interface Props {
   onSubmit: () => void;
   /** Shown on a graded round when the next Übung is ready. */
   next?: { label: string; onClick: () => void } | null;
+  /** Handed in, but the grading never arrived: send the answers again. */
+  onRetry?: () => void;
 }
 
 export function isAnswered(item: Item, answers: Answers): boolean {
@@ -205,7 +207,7 @@ function scoreLine(exercise: Exercise, results: Results, answered: number): stri
   return `${right}/${total} richtig${partly ? ` · ${partly} teilweise` : ''}`;
 }
 
-export function ExercisePanel({ exercise, state, answers, results = null, busy, onChange, onSubmit, next }: Props) {
+export function ExercisePanel({ exercise, state, answers, results = null, busy, onChange, onSubmit, next, onRetry }: Props) {
   if (!exercise || state === 'none') {
     return (
       <section className="st-exercise st-exercise--empty" aria-label="Übung">
@@ -260,9 +262,17 @@ export function ExercisePanel({ exercise, state, answers, results = null, busy, 
               </button>
             </>
           )}
-          {state === 'submitted' && (
-            <span className="st-caption">{busy ? 'Der Coach korrigiert …' : 'Abgegeben.'}</span>
-          )}
+          {state === 'submitted' &&
+            (onRetry ? (
+              <>
+                <span className="st-caption">Noch keine Korrektur angekommen.</span>
+                <button type="button" className="er-button er-button--primary" onClick={onRetry}>
+                  Erneut senden
+                </button>
+              </>
+            ) : (
+              <span className="st-caption">{busy ? 'Der Coach korrigiert …' : 'Abgegeben.'}</span>
+            ))}
           {state === 'graded' &&
             (next ? (
               <button type="button" className="er-button er-button--primary" onClick={next.onClick}>

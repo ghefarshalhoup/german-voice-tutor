@@ -168,7 +168,7 @@ class StudioRouteTest(unittest.TestCase):
     def test_evaluation_blocks_validate_and_session_end_saves_profile(self) -> None:
         history = [
             {"role": "assistant", "content": json.dumps(LESSON)},
-            {"role": "user", "content": "ANTWORTEN zu „Übung 031“\n1. Computer → das"},
+            {"role": "user", "content": studio.FINISH_PREFIX + "\nIch möchte die Sitzung jetzt beenden."},
         ]
         res = self.post(_client(EVALUATION), history)
         self.assertEqual(res.status_code, 200, res.text)
@@ -274,11 +274,29 @@ class StudioRouteTest(unittest.TestCase):
         self.assertIsNone(res.json()["reply"]["profile"])
         self.assertIsNone(studio.load_profile())
 
+    def test_the_coach_cannot_end_a_session_by_itself(self) -> None:
+        # The learner only said how much time they have; the coach answers with a finish.
+        res = self.post(_client(EVALUATION), [{"role": "user", "content": "Ich habe zehn Minuten."}])
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertFalse(body["reply"]["session_done"])
+        self.assertIsNone(body["reply"]["profile"])
+        self.assertFalse(body["profileSaved"])
+        self.assertIsNone(studio.load_profile())
+
+    def test_a_finish_without_a_profile_is_an_error_and_saves_nothing(self) -> None:
+        finish = [{"role": "user", "content": studio.FINISH_PREFIX + "\nBitte den Rückblick."}]
+        no_profile = {**EVALUATION, "profile": None}
+        not_done = {**EVALUATION, "session_done": False}
+        for reply in (no_profile, not_done):
+            self.assertEqual(self.post(_client(reply), finish).status_code, 502)
+        self.assertIsNone(studio.load_profile())
+
     def test_reset_keeps_a_backup_and_starts_over(self) -> None:
         self.assertEqual(self.http.post("/api/studio/profile/reset").json(), {"ok": True, "backup": None})
         history = [
             {"role": "assistant", "content": json.dumps(LESSON)},
-            {"role": "user", "content": "Ich möchte die Sitzung jetzt beenden."},
+            {"role": "user", "content": studio.FINISH_PREFIX + "\nIch möchte die Sitzung jetzt beenden."},
         ]
         self.assertEqual(self.post(_client(EVALUATION), history).status_code, 200)
         self.assertIsNotNone(studio.load_profile())

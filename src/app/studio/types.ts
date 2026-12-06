@@ -93,6 +93,8 @@ export interface StudioTurn {
   content: string;
   display?: string;
   reply?: StudioReply;
+  /** Coach turns: the server confirmed it wrote the learner profile with this reply. */
+  profileSaved?: boolean;
 }
 
 /** Answers per item id: one value per choice/free text, one per field for gaps. */

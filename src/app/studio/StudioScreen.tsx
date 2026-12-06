@@ -6,7 +6,9 @@
  *
  * A session is several Übungen in a row. After Abgeben the coach grades the round (✓/✗ on the
  * worksheet, a short score in the chat) and already sends the next Übung; the worksheet stays
- * on the graded round until "Weiter". Only "Sitzung beenden" ends the session with a Rückblick.
+ * on the graded round until "Weiter". Only "Sitzung beenden" ends the session with a Rückblick:
+ * the button sends a SITZUNG BEENDEN message, the one message the server lets end a session, and
+ * "Profil gespeichert" shows only when the server confirms it wrote the profile.
  * Earlier rounds stay reachable with the pager, the arrow keys or a swipe.
  *
  * The conversation lives in the browser and in localStorage (a reload resumes the session);
@@ -19,12 +21,12 @@ import { navigate } from '../router';
 import { BackLink, Button } from '../ui';
 import { BlockView } from './Blocks';
 import { ExercisePanel, answersMessage, type ExerciseState } from './ExercisePanel';
-import { deriveRounds, isAnswersTurn, roundLabel, type Round } from './pages';
+import { FINISH_PREFIX, deriveRounds, isAnswersTurn, isFinishTurn, roundLabel, type Round } from './pages';
 import type { Answers, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
 const MAX_MESSAGE_CHARS = 2000;
-const FINISH_MESSAGE = 'Ich möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.';
+const FINISH_MESSAGE = `${FINISH_PREFIX}\nIch möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.`;
 const SWIPE_PX = 60;
 const WHEEL_PX = 90;
 
@@ -54,7 +56,11 @@ export function StudioScreen() {
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
   const [startedAt, setStartedAt] = useState<number>(saved?.startedAt ?? Date.now());
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState<StudioTurn[] | null>(null);
+  // A conversation that ends with the learner's turn was never answered (the request failed, or
+  // the page was reloaded while waiting): offer the retry again instead of a stuck worksheet.
+  const [failed, setFailed] = useState<StudioTurn[] | null>(() =>
+    saved && saved.turns.length > 0 && saved.turns[saved.turns.length - 1].role === 'user' ? saved.turns : null,
+  );
   const [draft, setDraft] = useState('');
   const [view, setView] = useState<number | null>(null); // null: follow the newest round
   const listRef = useRef<HTMLDivElement>(null);
@@ -64,7 +70,8 @@ export function StudioScreen() {
   turnsRef.current = turns;
 
   const { rounds, roundOfTurn } = useMemo(() => deriveRounds(turns), [turns]);
-  const done = turns.some((t) => t.reply?.session_done);
+  const finalTurn = turns.find((t) => t.reply?.session_done);
+  const done = finalTurn !== undefined;
   const index = rounds.length === 0 ? -1 : Math.min(view ?? rounds.length - 1, rounds.length - 1);
   const round: Round | undefined = rounds[index];
   const newest = rounds[rounds.length - 1];
@@ -128,7 +135,7 @@ export function StudioScreen() {
     setFailed(null);
     try {
       const res = await sendStudio(history.map(({ role, content }) => ({ role, content })));
-      setTurns([...history, { role: 'assistant', content: res.raw, reply: res.reply }]);
+      setTurns([...history, { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved }]);
     } catch {
       setFailed(history);
     } finally {
@@ -227,6 +234,12 @@ export function StudioScreen() {
       ? { label: roundLabel(nextRound), onClick: () => go(index + 1) }
       : null;
 
+  // The retry for a worksheet that was handed in but never graded.
+  const retry =
+    failed && !pending && round && round === newest && round.submitted && !round.results
+      ? () => void ask(failed)
+      : undefined;
+
   const stackClass = `st-stack${index > 0 ? ' st-stack--before' : ''}${index < rounds.length - 1 ? ' st-stack--after' : ''}`;
 
   return (
@@ -249,6 +262,7 @@ export function StudioScreen() {
                 results={round.results}
                 busy={pending}
                 next={next}
+                onRetry={retry}
                 onChange={(id, values) =>
                   setAnswers((prev) => ({ ...prev, [round.round]: { ...(prev[round.round] ?? {}), [id]: values } }))
                 }
@@ -265,6 +279,13 @@ export function StudioScreen() {
           <div className="st-chat__list" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch mit dem Coach">
             {turns.map((turn, i) => {
               if (turn.role === 'user') {
+                if (isFinishTurn(turn)) {
+                  return (
+                    <div key={i} className="st-event">
+                      Sitzung beenden
+                    </div>
+                  );
+                }
                 if (isAnswersTurn(turn)) {
                   return (
                     <div key={i} className="st-event">
@@ -310,7 +331,11 @@ export function StudioScreen() {
                 </button>
               </div>
             )}
-            {done && <div className="st-event">Sitzung beendet · Profil gespeichert</div>}
+            {done && (
+              <div className="st-event">
+                {finalTurn?.profileSaved ? 'Sitzung beendet · Profil gespeichert' : 'Sitzung beendet'}
+              </div>
+            )}
           </div>
 
           {done ? (

@@ -24,6 +24,13 @@ export function isAnswersTurn(turn: StudioTurn): boolean {
   return turn.role === 'user' && turn.content.startsWith(ANSWERS_PREFIX);
 }
 
+/** The "Sitzung beenden" button's message. Only it can end a session (backend/studio.py). */
+export const FINISH_PREFIX = 'SITZUNG BEENDEN';
+
+export function isFinishTurn(turn: StudioTurn): boolean {
+  return turn.role === 'user' && turn.content.startsWith(FINISH_PREFIX);
+}
+
 export interface Derived {
   rounds: Round[];
   /** For each coach turn that brought an Übung or graded one: that round. */

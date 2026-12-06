@@ -82,8 +82,9 @@ German.
      "Sitzung beenden", and still give the next Übung.
 4. QUESTIONS while an exercise is open: answer them in the chat; `exercise` null keeps the
    current exercise on screen. If your answer gives away an item, grade that item as assisted.
-5. FINISH only when the learner asks to stop (the app's "Sitzung beenden" button sends such a
-   message): the session Rückblick: `heading`, a `scorecard` over the whole session, a
+5. FINISH only when the learner's message starts with "SITZUNG BEENDEN" (the app's
+   "Sitzung beenden" button sends it). If the learner writes in the chat that they want to stop,
+   do not finish: tell them to press **Sitzung beenden**. The finish is the session Rückblick: `heading`, a `scorecard` over the whole session, a
    `line_chart` across this session's Übungen (only with two or more), a `progress_log` of the
    competencies, and a `text` with the strategy and one personalised next step. Set
    `session_done` to true, `exercise` null, and fill `profile`. Never end a session yourself.
@@ -622,6 +623,13 @@ def _profile_for_prompt(profile: Optional[dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 START_MESSAGE = "START"
+# The app's "Sitzung beenden" button. Only a learner message that starts with it may end a
+# session, so the coach can never end one on its own (and never claim a profile it did not send).
+FINISH_PREFIX = "SITZUNG BEENDEN"
+
+
+def finish_requested(messages: list[dict[str, str]]) -> bool:
+    return bool(messages) and messages[-1]["role"] == "user" and messages[-1]["content"].startswith(FINISH_PREFIX)
 
 
 def instructions(profile: Optional[dict[str, Any]], today: Optional[date] = None) -> str:
@@ -663,8 +671,12 @@ def run_turn(client: Any, messages: list[dict[str, str]]) -> tuple[StudioReply, 
         raise StudioError(f"the coach returned an invalid reply: {exc}") from exc
     if not reply.chat and reply.exercise is None:
         raise StudioError("the coach returned an empty reply")
+    finishing = finish_requested(messages)
+    if reply.session_done and not finishing:
+        # The coach tried to end the session by itself: the session goes on.
+        reply = reply.model_copy(update={"session_done": False, "profile": None})
     reply = apply_guards(reply)
-    saved = None
-    if reply.session_done and reply.profile is not None:
-        saved = save_profile(reply.profile)
+    if finishing and (not reply.session_done or reply.profile is None):
+        raise StudioError("the coach did not finish the session with a profile")
+    saved = save_profile(reply.profile) if finishing and reply.profile is not None else None
     return reply, saved
