@@ -1,7 +1,8 @@
 /**
  * Stimme · Rückblick (Figma 18:612): corrections from the existing feedback logic, shown as
  * suggestions. A switch at the top (Rückblick | Transkript) shows the whole conversation in
- * place of the corrections, and "Transkript herunterladen" saves it on the client.
+ * place of the corrections, and "Transkript herunterladen" saves it on the client. Phrases the
+ * coach saved during the call are listed under the corrections, with a link to the Profil.
  * Nothing about the call is stored on the server.
  */
 
@@ -9,12 +10,13 @@ import { useEffect, useState, type KeyboardEvent } from 'react';
 import { fetchRueckblick, type CallLength, type Mood, type Rueckblick } from '../api';
 import { navigate } from '../router';
 import { Button, Card } from '../ui';
-import type { ChatMessage } from '../../voice/tutorSession';
+import type { ChatMessage, SavedPhrase } from '../../voice/tutorSession';
 
 interface Props {
   mood: Mood;
   length: CallLength;
   messages: ReadonlyArray<ChatMessage>;
+  saved?: ReadonlyArray<SavedPhrase>;
   onNewCall: () => void;
 }
 
@@ -29,7 +31,7 @@ const VIEWS: ReadonlyArray<{ id: View; label: string }> = [
 function transcriptText(messages: ReadonlyArray<ChatMessage>): string {
   return messages
     .filter((m) => m.content.trim())
-    .map((m) => `${m.role === 'assistant' ? 'Tutor' : 'Du'}: ${m.content.trim()}`)
+    .map((m) => `${m.role === 'assistant' ? 'Coach' : 'Du'}: ${m.content.trim()}`)
     .join('\n');
 }
 
@@ -49,7 +51,7 @@ function downloadTranscript(messages: ReadonlyArray<ChatMessage>, mood: Mood, le
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
+export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }: Props) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>('feedback');
@@ -114,7 +116,7 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
                 const who = m.role === 'assistant' ? 'coach' : 'me';
                 return (
                   <div key={i} className={`er-line er-line--${who}`}>
-                    <span className="er-line__who">{who === 'coach' ? 'Tutor' : 'Du'}</span>
+                    <span className="er-line__who">{who === 'coach' ? 'Coach' : 'Du'}</span>
                     <div className={`er-msg er-msg--${who}`}>{m.content.trim()}</div>
                   </div>
                 );
@@ -168,6 +170,25 @@ export function RueckblickCard({ mood, length, messages, onNewCall }: Props) {
                   </ul>
                 )}
               </>
+            )}
+
+            {saved.length > 0 && (
+              <section className="er-saved" aria-labelledby="er-saved-title">
+                <h2 id="er-saved-title" className="er-label">
+                  Gespeichert in diesem Gespräch
+                </h2>
+                <ul>
+                  {saved.map((p) => (
+                    <li key={p.id}>
+                      <span lang="de">{p.phrase}</span>
+                      {p.meaning && <span className="er-muted">{p.meaning}</span>}
+                    </li>
+                  ))}
+                </ul>
+                <button type="button" className="er-link" onClick={() => navigate('profil')}>
+                  Im Profil ansehen <span aria-hidden="true">→</span>
+                </button>
+              </section>
             )}
           </div>
         )}

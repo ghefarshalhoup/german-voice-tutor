@@ -1,6 +1,8 @@
 /**
- * Stimme · Anruf (Figma 20:760): the character placeholder in the orb with a ripple that follows
- * speech, a status line, a timer, round Stumm / Untertitel / red Beenden buttons, and captions.
+ * Stimme · Anruf (Figma 20:760): one indicator (the orb with a ripple that follows speech, and
+ * a status line: Coach spricht / Du sprichst / Coach hört zu), a timer, round Stumm /
+ * Untertitel / red Auflegen buttons, and captions. A phrase the coach saves shows briefly as
+ * "Gespeichert: „…“" and is handed to the Rückblick.
  * Stimme · Fehler: connection failed or microphone blocked, with "Erneut versuchen".
  *
  * Timer (the prompt alone cannot keep time): a visible countdown from the chosen length;
@@ -14,6 +16,7 @@ import {
   TutorSession,
   type ChatMessage,
   type ConversationStatus,
+  type SavedPhrase,
   type SessionEvent,
 } from '../../voice/tutorSession';
 import { Button, Card, CaptionsIcon, HangUpIcon, MicIcon } from '../ui';
@@ -28,7 +31,7 @@ interface Props {
   length: CallLength;
   voiceGender: VoiceGender;
   audioCtx: AudioContext;
-  onEnd: (messages: ReadonlyArray<ChatMessage>) => void;
+  onEnd: (messages: ReadonlyArray<ChatMessage>, saved: ReadonlyArray<SavedPhrase>) => void;
   onRetry: () => void;
   onCancel: () => void;
 }
@@ -67,6 +70,10 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
   const [messages, setMessages] = useState<ReadonlyArray<ChatMessage>>([]);
   const [live, setLive] = useState<{ partner?: string; you?: string }>({});
   const [elapsed, setElapsed] = useState(0);
+  const [saved, setSaved] = useState<ReadonlyArray<SavedPhrase>>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
   const connectedAt = useRef<number | null>(null);
   const wrapUpSent = useRef(false);
   const ended = useRef(false);
@@ -91,6 +98,12 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
         case 'messages':
           setMessages(event.messages);
           break;
+        case 'toolResult': {
+          const phrase = event.result.phrase;
+          setSaved((prev) => (prev.some((p) => p.id === phrase.id) ? prev : [...prev, phrase]));
+          setToast(phrase.phrase);
+          break;
+        }
         case 'subtitle': {
           const who = event.subtitle.who;
           setLive((prev) => ({ ...prev, [who]: event.subtitle.partial ? event.subtitle.text : undefined }));
@@ -131,7 +144,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
     const session = sessionRef.current;
     const transcript = session?.getMessages() ?? messages;
     session?.dispose();
-    onEnd(transcript);
+    onEnd(transcript, savedRef.current);
   };
   const hangUpRef = useRef(hangUp);
   hangUpRef.current = hangUp;
@@ -151,6 +164,13 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
     }, 500);
     return () => window.clearInterval(id);
   }, [length]);
+
+  // The "Gespeichert" note fades after a few seconds.
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
 
   // ---------------------------------------------------------------- ripple
 
@@ -228,12 +248,12 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
     : muted
       ? 'Stumm geschaltet'
       : status === 'speaking'
-        ? 'Ich spreche'
+        ? 'Coach spricht'
         : status === 'listening'
           ? 'Du sprichst …'
           : status === 'thinking'
             ? 'Moment …'
-            : 'Ich höre zu';
+            : 'Coach hört zu';
 
   const recent = messages.filter((m) => m.content.trim()).slice(-6);
 
@@ -264,16 +284,21 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
             <div className="er-orb__ring" ref={ringB} />
             <div className="er-orb__ring" ref={ringA} />
             <div className="er-orb__core">
-              {/* Character placeholder until there is a real portrait. */}
-              <svg width="44" height="44" viewBox="0 0 44 44" fill="currentColor">
-                <circle cx="22" cy="16" r="8" />
-                <path d="M7 40c1.5-8.5 7.6-13 15-13s13.5 4.5 15 13z" />
-              </svg>
+              <span className="er-orb__bar" style={{ height: 12 }} />
+              <span className="er-orb__bar" style={{ height: 28 }} />
+              <span className="er-orb__bar" style={{ height: 12 }} />
             </div>
           </div>
         )}
         <p className="er-lead er-status" role="status" aria-live="polite">
           {statusText}
+        </p>
+        <p className={`er-saved-toast${toast ? ' er-saved-toast--on' : ''}`} role="status" aria-live="polite">
+          {toast && (
+            <>
+              Gespeichert: <span lang="de">„{toast}“</span>
+            </>
+          )}
         </p>
       </div>
 
@@ -282,13 +307,13 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
           {recent.length === 0 && !live.partner && !live.you && <span className="er-muted">Noch nichts gesagt.</span>}
           {recent.map((m, i) => (
             <div key={i} lang="de">
-              <span className="er-caption__who">{m.role === 'assistant' ? 'Tutor' : 'Du'}</span>
+              <span className="er-caption__who">{m.role === 'assistant' ? 'Coach' : 'Du'}</span>
               {m.content}
             </div>
           ))}
           {live.partner && live.partner !== '…' && (
             <div className="er-caption--live" lang="de">
-              <span className="er-caption__who">Tutor</span>
+              <span className="er-caption__who">Coach</span>
               {live.partner}
             </div>
           )}
@@ -332,10 +357,10 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
           <span aria-hidden="true">Untertitel</span>
         </div>
         <div className="er-control">
-          <button type="button" className="er-round er-round--danger" aria-label="Anruf beenden" onClick={hangUp}>
+          <button type="button" className="er-round er-round--danger" aria-label="Auflegen" onClick={hangUp}>
             <HangUpIcon />
           </button>
-          <span aria-hidden="true">Beenden</span>
+          <span aria-hidden="true">Auflegen</span>
         </div>
       </div>
     </Card>

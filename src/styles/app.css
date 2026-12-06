@@ -1104,3 +1104,74 @@
   align-items: center;
   gap: var(--space-4);
 }
+
+/* ---------------------------------------------------------------- Stimme start: one button, settings tucked away */
+
+.er-stimme__summary {
+  margin: 0;
+}
+
+.er-stimme__settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-hairline);
+  animation: st-rise 240ms var(--ease) both;
+}
+
+/* A phrase the coach just saved, shown for a few seconds under the status line. */
+.er-saved-toast {
+  min-height: 1.6em;
+  margin: 0;
+  color: var(--st-green);
+  font-size: var(--text-small);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.er-saved-toast--on {
+  opacity: 1;
+}
+
+/* Rückblick: phrases saved in this call. */
+.er-saved {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.er-saved h2 {
+  margin: 0;
+}
+
+.er-saved ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.er-saved li {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-serif);
+  font-size: calc(var(--text-body) * 1.15);
+  color: var(--color-ink);
+}
+
+.er-saved li .er-muted {
+  font-family: var(--font-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .er-stimme__settings {
+    animation: none;
+  }
+}

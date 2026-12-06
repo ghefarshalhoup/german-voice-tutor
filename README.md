@@ -118,7 +118,7 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 | `#/studio` | the Studio: worksheet and coach (see below) |
 | `#/profil` | what the app saved: next step and review date, skills, Studio sessions, phrases saved in calls, Profil zurücksetzen |
 | `#/chat` | not on Home any more: „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
-| `#/stimme` | mood (locker / geduldig / streng), length (5 / 10 / 15 Min) and voice (weiblich / männlich), the call, then the Rückblick |
+| `#/stimme` | „Gespräch starten“ (mood, length and voice behind „Einstellungen“, remembered), the call (Coach spricht / Du sprichst, Stumm, Untertitel, Auflegen, a note when a phrase is saved), then the Rückblick with the phrases saved in the call |
 | `#/alt` | not on Home any more: the original screen |
 
 - **Chat** (`POST /api/chat`): the browser keeps the history and sends it each turn; the
