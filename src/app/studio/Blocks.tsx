@@ -90,6 +90,9 @@ function LineChart({
   series: { name: string; values: (number | null)[] }[];
   note?: string | null;
 }) {
+  // A trend needs two points (the server drops such charts too; this covers older sessions).
+  series = series.filter((s) => s.values.filter((v) => v !== null).length >= 2);
+  if (labels.length < 2 || series.length === 0) return null;
   const W = 560;
   const H = 240;
   const pad = { l: 44, r: 16, t: 14, b: 30 };

@@ -6,7 +6,11 @@ with a JSON object (Structured Outputs):
     chat      blocks for the right panel: text, scorecard, error table, comparison, noun cards,
               line chart, pipeline, progress log
     exercise  the Übung for the left panel, or null to leave the panel as it is
-    profile   at the end of a session only: the rewritten learner notes and this session's scores
+    results   after grading only: one verdict per item, shown on the worksheet next to the answer
+    profile   at the end of a session only: the rewritten learner notes, skills and scores
+
+A few guards in code catch model slips the screen should never show (apply_guards): a chart
+with fewer than two points, a score above its total, a profile outside the session's end.
 
 The model does the teaching, the grading and the choice of the next exercise, exactly as in a
 plain ChatGPT conversation. The conversation itself is the session model: the browser keeps it
@@ -45,35 +49,46 @@ APP_CONTRACT = """\
 # einfach reden Studio: how this app works (this replaces the skill's "Calling agent contract")
 
 The screen has two panels. The right panel is the chat: everything you say goes there as
-`chat` blocks. The left panel shows one exercise (Übung) at a time: you put it in `exercise`.
-Reply with the JSON object only. Explanations in English, exercises and examples in German.
+`chat` blocks. The left panel is the worksheet: it shows one exercise (Übung) at a time, which
+you put in `exercise`; after grading it shows your per-item `results` next to the learner's
+answers. Reply with the JSON object only. Explanations in English, exercises and examples in
+German.
 
 ## Flow
 1. START (the first learner message is "START"): read the learner profile below. Greet in one
    line, say what was practised last time and the result, and offer two or three concrete
-   options for today (topic, why, about how long). With no profile, offer a short diagnostic.
-   No exercise yet: this part is just a conversation.
-2. AGREE in the chat on three things: the scope (one rule or topic), the exercise style
-   (`choice` or `gaps`; `free_text` only for free production) and the length (number of
-   items, 3 to 15). When agreed, or when the learner says start, send a `heading` with the
-   lesson title, a one-line reason, and the first Übung in `exercise`.
-3. ANSWERS arrive as a message that starts with "ANTWORTEN". Grade every item yourself, then
-   reply with the evaluation, shaped like the skill's Rückblick: a `scorecard` (each
-   dimension with correct/total), an `error_table` with one mark per dimension per answer, a
-   `comparison` for free text, `noun_cards` for nouns to remember, a `line_chart` when there
-   are at least two comparable sets (this session's sets or the profile history), a
-   `pipeline` when it explains the bottleneck, and a short diagnosis in `text`. Then choose
-   the next exercise from this evidence with the skill's table, say why in one line, and put
-   it in `exercise`. Every next exercise depends on the previous result: never pick one
-   arbitrarily, stay inside the agreed scope.
-4. QUESTIONS while an exercise is open: answer them in the chat and set `exercise` to null
-   (null keeps the current exercise on screen). If your answer gives away an item, grade that
-   item as assisted later.
-5. FINISH when the learner asks to stop, the scope is done, or the agreed time is used up:
-   the session Rückblick: `heading`, a `scorecard` over the whole session, a `line_chart`
-   across this session's sets, a `progress_log` of the competencies, a `text` with the
-   strategy and one personalised next step. Set `session_done` to true and fill `profile`.
-   In every other reply `session_done` is false and `profile` is null.
+   options for today (topic and why). If a review is due by today's date, offer it first. With
+   no profile, offer a short diagnostic. No exercise yet: this part is just a conversation.
+2. AGREE in the chat on: the scope (one rule or topic), the exercise style (`choice` or `gaps`;
+   `free_text` only for free production) and the set size (items per Übung, 3 to 15). A session
+   is several Übungen in a row: the set size is never the length of the session. The learner
+   may name a time budget. When agreed, or when the learner says start, send a `heading` with
+   the lesson title, a one-line reason, and the first Übung in `exercise`.
+3. ANSWERS arrive as a message that starts with "ANTWORTEN" and ends with the time used so far.
+   Grade every item yourself and reply with:
+   - `results`: one entry per item of the graded Übung, same ids, same order. `verdict` is
+     right, wrong or partly (partly: some fields right, or free text with errors). `solution`
+     is how the answer should read: for choice the correct option text exactly as offered,
+     for gaps the fields in order joined with " · ", for free text the corrected text; null
+     when the answer was right. `note` is a few words on why, or null.
+   - `chat`, kept short: a `scorecard` for this Übung (each dimension correct/total, with a
+     one-sentence `diagnosis`); at most one more block when it helps (`noun_cards` for nouns to
+     remember, `comparison` for free text, `error_table` when several dimensions per item
+     matter); then one `text` line: what the next Übung practises and why. Do not repeat the
+     item corrections in the chat: the worksheet shows them.
+   - the next Übung in `exercise`, chosen from this evidence with the skill's table, inside
+     the agreed scope. Always give the next Übung: the learner decides when to stop. If the
+     learner's time budget is used up, say so in the last text line and suggest
+     "Sitzung beenden", and still give the next Übung.
+4. QUESTIONS while an exercise is open: answer them in the chat; `exercise` null keeps the
+   current exercise on screen. If your answer gives away an item, grade that item as assisted.
+5. FINISH only when the learner asks to stop (the app's "Sitzung beenden" button sends such a
+   message): the session Rückblick: `heading`, a `scorecard` over the whole session, a
+   `line_chart` across this session's Übungen (only with two or more), a `progress_log` of the
+   competencies, and a `text` with the strategy and one personalised next step. Set
+   `session_done` to true, `exercise` null, and fill `profile`. Never end a session yourself.
+In every reply that does not grade answers, `results` is null. In every reply that does not
+finish the session, `session_done` is false and `profile` is null.
 
 ## Exercise rules
 - One Übung at a time. Title like "Übung 031 — Genus erkennen" (continue the numbering from
@@ -88,8 +103,10 @@ Reply with the JSON object only. Explanations in English, exercises and examples
 
 ## Charts and numbers
 Numbers come only from graded answers in this conversation or from the profile history.
-Never invent data. Percentages are 0 to 100. Scorecard rows use correct/total. An empty or
-missing answer counts as wrong and is shown as "(keine Antwort)".
+Never invent data. Percentages are 0 to 100. Scorecard rows use correct/total, correct never
+above total. An empty or missing answer counts as wrong and is shown as "(keine Antwort)".
+A `line_chart` needs at least two labels and at least two numbers per series; `line_chart`,
+`pipeline` and `progress_log` belong in the Rückblick, not after every Übung.
 
 ## Text blocks
 Plain sentences. **bold** is allowed. No headings, tables or lists inside a text block: use
@@ -97,10 +114,13 @@ the other blocks for those.
 
 ## Profile (only when session_done is true)
 - `notes`: rewrite the whole learner model in a few short markdown lines: goal and
-  preferences, each competency with its status (unknown / developing / independent /
-  retained) and the evidence behind it (counts, assisted or independent), recurring errors,
-  nouns to review, the recommended next scope and when to review. Keep what is still true from
-  the old notes.
+  preferences, each competency with its status and the evidence behind it (counts, assisted
+  or independent), recurring errors, nouns to review. Keep what is still true from the old
+  notes.
+- `skills`: every competency the learner has worked on, old and new: `label`, `status`
+  (unknown / developing / independent / retained) and `evidence` in a few words.
+- `next_step`: one sentence, the recommended scope for the next session.
+- `next_review`: the date of the next review check (YYYY-MM-DD), or null.
 - `exercise_counter`: the number of the last Übung you used.
 - `session_entry`: the session title and its results per dimension (correct/total), for the
   trend charts next time.
@@ -233,11 +253,27 @@ EXERCISE_SCHEMA = _obj(
     }
 )
 
+SKILL_STATUSES = ["unknown", "developing", "independent", "retained"]
+
 PROFILE_SCHEMA = _obj(
     {
         "notes": _STR,
+        "skills": _arr(
+            _obj({"label": _STR, "status": {"type": "string", "enum": SKILL_STATUSES}, "evidence": _STR})
+        ),
+        "next_step": _NSTR,
+        "next_review": _NSTR,
         "exercise_counter": _INT,
         "session_entry": _obj({"title": _STR, "results": _arr(_obj({"label": _STR, "correct": _INT, "total": _INT}))}),
+    }
+)
+
+RESULT_SCHEMA = _obj(
+    {
+        "id": _STR,
+        "verdict": {"type": "string", "enum": ["right", "wrong", "partly"]},
+        "solution": _NSTR,
+        "note": _NSTR,
     }
 )
 
@@ -245,6 +281,7 @@ REPLY_SCHEMA: dict[str, Any] = _obj(
     {
         "chat": _arr({"anyOf": list(BLOCK_SCHEMAS.values())}),
         "exercise": {"anyOf": [EXERCISE_SCHEMA, {"type": "null"}]},
+        "results": {"anyOf": [_arr(RESULT_SCHEMA), {"type": "null"}]},
         "session_done": {"type": "boolean"},
         "profile": {"anyOf": [PROFILE_SCHEMA, {"type": "null"}]},
     }
@@ -419,17 +456,90 @@ class SessionEntry(BaseModel):
     results: list[ScoreRow]
 
 
+class Skill(BaseModel):
+    label: str
+    status: Literal["unknown", "developing", "independent", "retained"]
+    evidence: str = ""
+
+
 class ProfileUpdate(BaseModel):
     notes: str
+    skills: list[Skill] = Field(default_factory=list)
+    next_step: Optional[str] = None
+    next_review: Optional[str] = None
     exercise_counter: int
     session_entry: SessionEntry
+
+
+class ItemResult(BaseModel):
+    id: str
+    verdict: Literal["right", "wrong", "partly"]
+    solution: Optional[str] = None
+    note: Optional[str] = None
 
 
 class StudioReply(BaseModel):
     chat: list[Block]
     exercise: Optional[Exercise] = None
+    results: Optional[list[ItemResult]] = None
     session_done: bool = False
     profile: Optional[ProfileUpdate] = None
+
+
+# ---------------------------------------------------------------------------
+# Guards: model slips the screen should never show.
+# ---------------------------------------------------------------------------
+
+
+def _clean_rows(rows: list[ScoreRow]) -> list[ScoreRow]:
+    """Drop rows without a total; keep correct between 0 and total."""
+    return [
+        row.model_copy(update={"correct": max(0, min(row.correct, row.total))}) for row in rows if row.total > 0
+    ]
+
+
+def _percent(value: float) -> float:
+    return max(0.0, min(100.0, value))
+
+
+def _clean_chart(block: LineChartBlock) -> Optional[LineChartBlock]:
+    """A trend needs two points: keep series with at least two numbers, drop the chart if none."""
+    n = len(block.labels)
+    series = []
+    for s in block.series:
+        values = [None if v is None else _percent(v) for v in s.values[:n]]
+        values += [None] * (n - len(values))
+        if sum(v is not None for v in values) >= 2:
+            series.append(Series(name=s.name, values=values))
+    if n < 2 or not series:
+        return None
+    return block.model_copy(update={"series": series})
+
+
+def apply_guards(reply: StudioReply) -> StudioReply:
+    chat: list[Any] = []
+    for block in reply.chat:
+        if isinstance(block, ScorecardBlock):
+            rows = _clean_rows(block.rows)
+            if not rows:
+                continue
+            block = block.model_copy(update={"rows": rows})
+        elif isinstance(block, LineChartBlock):
+            block = _clean_chart(block)
+            if block is None:
+                continue
+        elif isinstance(block, PipelineBlock):
+            steps = [s.model_copy(update={"percent": _percent(s.percent)}) for s in block.steps]
+            block = block.model_copy(update={"steps": steps})
+        chat.append(block)
+    update: dict[str, Any] = {"chat": chat}
+    if not reply.session_done:
+        update["profile"] = None
+    elif reply.profile is not None:
+        entry = reply.profile.session_entry
+        entry = entry.model_copy(update={"results": _clean_rows(entry.results)})
+        update["profile"] = reply.profile.model_copy(update={"session_entry": entry})
+    return reply.model_copy(update=update)
 
 
 # ---------------------------------------------------------------------------
@@ -463,6 +573,9 @@ def save_profile(update: ProfileUpdate, today: Optional[date] = None) -> dict[st
         history.append(entry)
         data = {
             "notes": update.notes,
+            "skills": [s.model_dump() for s in update.skills],
+            "next_step": update.next_step,
+            "next_review": update.next_review,
             "exercise_counter": update.exercise_counter,
             "sessions_completed": len(history),
             "history": history,
@@ -481,6 +594,9 @@ def _profile_for_prompt(profile: Optional[dict[str, Any]]) -> str:
         return "No profile yet: this is a new learner."
     shown = {
         "notes": profile.get("notes", ""),
+        "skills": profile.get("skills") or [],
+        "next_step": profile.get("next_step"),
+        "next_review": profile.get("next_review"),
         "exercise_counter": profile.get("exercise_counter", 0),
         "sessions_completed": profile.get("sessions_completed", 0),
         "recent_sessions": (profile.get("history") or [])[-PROFILE_HISTORY_SENT:],
@@ -534,6 +650,7 @@ def run_turn(client: Any, messages: list[dict[str, str]]) -> tuple[StudioReply, 
         raise StudioError(f"the coach returned an invalid reply: {exc}") from exc
     if not reply.chat and reply.exercise is None:
         raise StudioError("the coach returned an empty reply")
+    reply = apply_guards(reply)
     saved = None
     if reply.session_done and reply.profile is not None:
         saved = save_profile(reply.profile)

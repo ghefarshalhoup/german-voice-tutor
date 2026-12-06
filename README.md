@@ -144,39 +144,39 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
   `window.__erAudioLog` (`console.table(window.__erAudioLog)`). Off in production builds;
   set `VITE_AUDIO_LOG=0` to turn it off in dev.
 
-## Milestone 3: Studio
+## Milestone 3 and 4: Studio
 
-`#/studio` has three panels: the exercise (Übung) on the left, the conversation with the coach
-in the middle and the coach's visuals on the right. The coach follows
-the Adaptive Learning Studio skill (`backend/studio_skill.md`) plus a short app contract in
-`backend/studio.py`:
+`#/studio` has two panels: the worksheet (Übung) on the left and the conversation with the
+coach on the right. The coach follows the Adaptive Learning Studio skill
+(`backend/studio_skill.md`) plus a short app contract in `backend/studio.py`:
 
-1. It talks first: what was practised last time, and two or three options for today.
+1. It talks first: what was practised last time, a review if one is due, and two or three
+   options for today.
 2. Learner and coach agree on the scope, the style (choice or gaps; free text for production)
-   and the length. The coach then puts the first Übung on the left.
-3. **Abgeben** sends the answers to the coach. It grades them: its sentences go to the chat,
-   its visuals (scorecard, error table, comparison, noun cards, line chart, pipeline) to the
-   right panel. Then it chooses the next Übung from that result.
-4. At the end (Sitzung beenden, or when the scope is done) it gives the Rückblick and rewrites
-   the learner profile.
+   and the set size (items per Übung). The coach then puts the first Übung on the left.
+3. **Abgeben** sends the answers (with item ids and the minutes used so far). The coach grades
+   them: every item on the worksheet gets ✓, ✗ or ◐ and the right answer; the chat gets a short
+   score and one line on what comes next. The next Übung is already chosen from that result;
+   **Weiter** opens it.
+4. A session is as many Übungen as the learner wants. Only **Sitzung beenden** ends it, with
+   the Rückblick (score, trend, progress) and a rewritten learner profile.
 
 - `POST /api/studio` takes the whole conversation (empty to start) and returns one reply:
-  `{ chat: blocks[], exercise | null, session_done, profile | null }`, enforced with
-  Structured Outputs and validated again on the server. Model: `STUDIO_MODEL` (default
-  `gpt-6.2-sol`).
+  `{ chat: blocks[], exercise | null, results | null, session_done, profile | null }`,
+  enforced with Structured Outputs and validated again on the server. Model: `STUDIO_MODEL`
+  (default `gpt-6.2-sol`).
+- Guards in code (`apply_guards`): charts with fewer than two points are dropped, scores are
+  kept between 0 and the total, and a profile is only saved at the end of a session.
 - The conversation is the session model. It lives in the browser (localStorage, so a reload
   resumes the session).
 - The learner model is one JSON file on this machine, `backend/data/studio_profile.json`
-  (`STUDIO_PROFILE_PATH` to move it): the coach's notes, the Übung counter and the scores of
-  every session for the trend charts. `GET /api/studio/profile` returns it.
-- Rounds form a stack: each Übung and its result are one page, and the left and right panels
-  always show the same page. Move with ← / →, the dots, a swipe or a trackpad swipe. After an
-  evaluation the screen stays on the graded round; **Zur aktuellen Übung** goes on. Older
-  rounds are read-only. A coach message with visuals has an "N Visuals →" link to its page.
-  The pages are derived from the conversation (`src/app/studio/pages.ts`); nothing extra is
-  stored.
-- Below 1200 px the middle panel switches between Chat and Visuals; below 900 px the panels
-  stack.
+  (`STUDIO_PROFILE_PATH` to move it): the coach's notes, each skill with its status and
+  evidence, the next step and review date, the Übung counter and the scores of every session
+  for the trend charts. `GET /api/studio/profile` returns it.
+- Earlier rounds stay reachable with ← / →, the dots, or a swipe, with their answers and
+  corrections. The rounds are derived from the conversation (`src/app/studio/pages.ts`);
+  nothing extra is stored.
+- Below 900 px the two panels stack.
 - The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
   ChatGPT conversation.
 

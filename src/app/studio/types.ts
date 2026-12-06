@@ -63,9 +63,20 @@ export interface Exercise {
   items: Item[];
 }
 
+/** The coach's verdict on one item, shown on the worksheet after Abgeben. */
+export interface ItemResult {
+  id: string;
+  verdict: 'right' | 'wrong' | 'partly';
+  /** How the answer should read: an option, gap fields joined with " · ", or corrected text. */
+  solution?: string | null;
+  note?: string | null;
+}
+
 export interface StudioReply {
   chat: Block[];
   exercise: Exercise | null;
+  /** Only in a reply that grades answers. Older saved replies have no such field. */
+  results?: ItemResult[] | null;
   session_done: boolean;
   profile: unknown;
 }

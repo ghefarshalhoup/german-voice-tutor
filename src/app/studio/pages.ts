@@ -1,50 +1,22 @@
 /**
- * The Studio's stack of pages, derived from the conversation (nothing extra is stored).
+ * The Studio's rounds, derived from the conversation (nothing extra is stored).
  *
- * A page pairs what the left panel shows (an Übung) with what the right panel shows (the
- * visuals). Both panels always show the same page, so an exercise sits next to its result.
- *
- *   intro    visuals the coach sent before the first Übung (left panel: empty state)
- *   round    one Übung, then the visuals of its evaluation (and of any later message until the
- *            next Übung, e.g. a table in answer to a question)
- *   review   the session Rückblick (left panel: the list of Übungen of this session)
- *
- * Text and headings stay in the chat; every other block type goes to the visuals panel.
+ * A round is one Übung: the coach turn that brought it, whether it was handed in (an ANTWORTEN
+ * message follows it) and the coach's per-item results once graded. The worksheet on the left
+ * shows one round at a time; earlier rounds stay reachable with the pager, answers and
+ * corrections included. Every block the coach sends stays in the chat.
  */
 
-import type { Block, Exercise, StudioTurn } from './types';
+import type { Exercise, ItemResult, StudioTurn } from './types';
 
-export const VISUAL_TYPES = new Set<Block['type']>([
-  'scorecard',
-  'error_table',
-  'comparison',
-  'noun_cards',
-  'line_chart',
-  'pipeline',
-  'progress_log',
-]);
-
-export function isVisual(block: Block): boolean {
-  return VISUAL_TYPES.has(block.type);
+export interface Round {
+  round: number; // 0-based number of the Übung in this session
+  turn: number; // the coach turn that brought it
+  exercise: Exercise;
+  submitted: boolean;
+  gradedBy: number | null; // the coach turn that graded it
+  results: Record<string, ItemResult> | null;
 }
-
-/** Visual blocks of one coach message, kept together so the panel can label them. */
-export interface VisualGroup {
-  turn: number;
-  blocks: Block[];
-}
-
-export type Page =
-  | { kind: 'intro'; visuals: VisualGroup[] }
-  | {
-      kind: 'round';
-      round: number; // 0-based number of the Übung in this session
-      turn: number; // the coach turn that brought it
-      exercise: Exercise;
-      submitted: boolean; // an ANTWORTEN message follows it
-      visuals: VisualGroup[];
-    }
-  | { kind: 'review'; visuals: VisualGroup[] };
 
 export const ANSWERS_PREFIX = 'ANTWORTEN';
 
@@ -53,57 +25,49 @@ export function isAnswersTurn(turn: StudioTurn): boolean {
 }
 
 export interface Derived {
-  pages: Page[];
-  /** For each coach turn: the page its visuals or its exercise went to (or undefined). */
-  pageOfTurn: Map<number, number>;
+  rounds: Round[];
+  /** For each coach turn that brought an Übung or graded one: that round. */
+  roundOfTurn: Map<number, number>;
 }
 
-export function derivePages(turns: ReadonlyArray<StudioTurn>): Derived {
-  const pages: Page[] = [];
-  const pageOfTurn = new Map<number, number>();
-  let rounds = 0;
-
-  const current = () => pages[pages.length - 1];
+export function deriveRounds(turns: ReadonlyArray<StudioTurn>): Derived {
+  const rounds: Round[] = [];
+  const roundOfTurn = new Map<number, number>();
 
   turns.forEach((turn, index) => {
+    const last = rounds[rounds.length - 1];
     if (isAnswersTurn(turn)) {
-      const last = current();
-      if (last?.kind === 'round') last.submitted = true;
+      if (last) last.submitted = true;
       return;
     }
     if (turn.role !== 'assistant' || !turn.reply) return;
-    const visuals = turn.reply.chat.filter(isVisual);
 
-    if (visuals.length > 0) {
-      const group = { turn: index, blocks: visuals };
-      if (turn.reply.session_done) {
-        pages.push({ kind: 'review', visuals: [group] });
-      } else if (current()) {
-        current().visuals.push(group);
-      } else {
-        pages.push({ kind: 'intro', visuals: [group] });
-      }
-      pageOfTurn.set(index, pages.length - 1);
+    const results = turn.reply.results;
+    if (results && results.length > 0 && last?.submitted && !last.results) {
+      last.results = Object.fromEntries(results.map((r) => [r.id, r]));
+      last.gradedBy = index;
+      roundOfTurn.set(index, rounds.length - 1);
     }
 
     if (turn.reply.exercise) {
-      pages.push({
-        kind: 'round',
-        round: rounds++,
+      rounds.push({
+        round: rounds.length,
         turn: index,
         exercise: turn.reply.exercise,
         submitted: false,
-        visuals: [],
+        gradedBy: null,
+        results: null,
       });
-      // A message that brings an Übung points at it, even when it also carried visuals.
-      if (!pageOfTurn.has(index)) pageOfTurn.set(index, pages.length - 1);
+      // A reply that grades one round and brings the next points at the graded one first.
+      if (!roundOfTurn.has(index)) roundOfTurn.set(index, rounds.length - 1);
     }
   });
 
-  return { pages, pageOfTurn };
+  return { rounds, roundOfTurn };
 }
 
-export function pageLabel(page: Page): string {
-  if (page.kind === 'round') return page.exercise.title.split(/\s+[—–-]\s+/)[0] || `Übung ${page.round + 1}`;
-  return page.kind === 'review' ? 'Rückblick' : 'Einstieg';
+/** "Übung 031 — Genus erkennen" → "Übung 031". */
+export function roundLabel(round: Round | undefined): string {
+  if (!round) return '';
+  return round.exercise.title.split(/\s+[—–-]\s+/)[0] || `Übung ${round.round + 1}`;
 }

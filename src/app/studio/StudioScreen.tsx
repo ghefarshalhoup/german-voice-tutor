@@ -1,13 +1,13 @@
 /**
- * Studio (#/studio): three panels.
+ * Studio (#/studio): two panels.
  *
- *   Übung (left)     the exercise of the page on screen
- *   Coach (middle)   the conversation: the coach's text, your messages, app events
- *   Visuals (right)  the charts, scores and tables of the page on screen
+ *   Übung (left)    the worksheet: one Übung at a time, then its corrections item by item
+ *   Coach (right)   the conversation: the coach's text, short scores and pictures, your messages
  *
- * Every Übung and its result form one page (see pages.ts). The pages are a stack: the pager,
- * the arrow keys or a swipe move both side panels together, so an exercise always sits next to
- * its own result. A new page from the coach brings you to the newest page.
+ * A session is several Übungen in a row. After Abgeben the coach grades the round (✓/✗ on the
+ * worksheet, a short score in the chat) and already sends the next Übung; the worksheet stays
+ * on the graded round until "Weiter". Only "Sitzung beenden" ends the session with a Rückblick.
+ * Earlier rounds stay reachable with the pager, the arrow keys or a swipe.
  *
  * The conversation lives in the browser and in localStorage (a reload resumes the session);
  * every turn sends it to POST /api/studio. The coach (backend/studio.py) does the teaching.
@@ -19,7 +19,7 @@ import { navigate } from '../router';
 import { BackLink, Button } from '../ui';
 import { BlockView } from './Blocks';
 import { ExercisePanel, answersMessage, type ExerciseState } from './ExercisePanel';
-import { derivePages, isAnswersTurn, isVisual, pageLabel, type Page } from './pages';
+import { deriveRounds, isAnswersTurn, roundLabel, type Round } from './pages';
 import type { Answers, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
@@ -31,6 +31,7 @@ const WHEEL_PX = 90;
 interface Saved {
   turns: StudioTurn[];
   answers: Record<number, Answers>; // per round
+  startedAt?: number;
 }
 
 function loadSaved(): Saved | null {
@@ -51,74 +52,66 @@ export function StudioScreen() {
   const saved = useRef(loadSaved()).current;
   const [turns, setTurns] = useState<StudioTurn[]>(saved?.turns ?? []);
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
+  const [startedAt, setStartedAt] = useState<number>(saved?.startedAt ?? Date.now());
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<StudioTurn[] | null>(null);
   const [draft, setDraft] = useState('');
-  const [view, setView] = useState<number | null>(null); // null: follow the newest page
-  const [tab, setTab] = useState<'chat' | 'visuals'>('chat'); // narrow screens only
+  const [view, setView] = useState<number | null>(null); // null: follow the newest round
   const listRef = useRef<HTMLDivElement>(null);
   const exerciseCol = useRef<HTMLDivElement>(null);
-  const visualsCol = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
 
-  const { pages, pageOfTurn } = useMemo(() => derivePages(turns), [turns]);
+  const { rounds, roundOfTurn } = useMemo(() => deriveRounds(turns), [turns]);
   const done = turns.some((t) => t.reply?.session_done);
-  const index = pages.length === 0 ? -1 : Math.min(view ?? pages.length - 1, pages.length - 1);
-  const page: Page | undefined = pages[index];
-  const lastRound = [...pages].reverse().find((p) => p.kind === 'round');
+  const index = rounds.length === 0 ? -1 : Math.min(view ?? rounds.length - 1, rounds.length - 1);
+  const round: Round | undefined = rounds[index];
+  const newest = rounds[rounds.length - 1];
 
-  // Slide direction for the page change animation.
+  // Slide direction for the round change animation; each round starts at its top.
   const shown = useRef(index);
   const direction = index >= shown.current ? 'next' : 'prev';
   useEffect(() => {
     shown.current = index;
-    // Each page starts at its top.
     exerciseCol.current?.scrollTo({ top: 0 });
-    visualsCol.current?.scrollTo({ top: 0 });
   }, [index]);
 
-  // A new coach reply moves the stack. An evaluation that also brings the next Übung first
-  // shows the evaluated round (answers next to their result); "Zur aktuellen Übung" goes on.
-  // Any other new page: go to it.
+  // A reply that grades a round and brings the next one keeps the graded round on screen, so
+  // the corrections sit next to the answers; "Weiter" goes on. A new Übung alone: show it.
   const turnCount = useRef(turns.length);
-  const pageCount = useRef(pages.length);
+  const roundCount = useRef(rounds.length);
   useEffect(() => {
     const grewTurns = turns.length > turnCount.current;
-    const grewPages = pages.length > pageCount.current;
+    const grewRounds = rounds.length > roundCount.current;
     turnCount.current = turns.length;
-    pageCount.current = pages.length;
+    roundCount.current = rounds.length;
     if (!grewTurns) return;
     const last = turns.length - 1;
-    const reply = turns[last]?.reply;
-    const evaluated = pageOfTurn.get(last);
-    if (reply?.exercise && !reply.session_done && reply.chat.some(isVisual) && evaluated !== undefined) {
-      setView(evaluated);
-    } else if (grewPages) {
-      setView(null);
-    }
-  }, [turns, pages.length, pageOfTurn]);
+    const graded = rounds.findIndex((r) => r.gradedBy === last);
+    if (graded >= 0) setView(graded === rounds.length - 1 ? null : graded);
+    else if (grewRounds) setView(null);
+  }, [turns, rounds]);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers } satisfies Saved));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt } satisfies Saved));
     } catch {
       // Storage full or blocked: the session still works, it just will not survive a reload.
     }
-  }, [turns, answers]);
+  }, [turns, answers, startedAt]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [turns, pending]);
 
   const go = (next: number) => {
-    if (pages.length === 0) return;
-    const clamped = Math.max(0, Math.min(pages.length - 1, next));
-    setView(clamped === pages.length - 1 ? null : clamped);
+    if (rounds.length === 0) return;
+    const clamped = Math.max(0, Math.min(rounds.length - 1, next));
+    setView(clamped === rounds.length - 1 ? null : clamped);
   };
 
-  // ← / → move through the stack unless a field has focus.
+  // ← / → move through the rounds unless a field has focus.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || isTypingTarget(event.target)) return;
@@ -159,9 +152,9 @@ export function StudioScreen() {
   };
 
   const onSubmitAnswers = () => {
-    if (pending || page?.kind !== 'round') return;
-    const title = page.exercise.title;
-    say(answersMessage(page.exercise, answers[page.round] ?? {}), `Antworten zu „${title}“ abgegeben`);
+    if (pending || !round) return;
+    const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
+    say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `Antworten zu „${round.exercise.title}“ abgegeben`);
   };
 
   const onSend = (event: FormEvent) => {
@@ -184,15 +177,10 @@ export function StudioScreen() {
     window.localStorage.removeItem(STORAGE_KEY);
     setTurns([]);
     setAnswers({});
+    setStartedAt(Date.now());
     setView(null);
     setFailed(null);
     void ask([]);
-  };
-
-  const openPage = (target: number | undefined, showVisuals: boolean) => {
-    if (target === undefined) return;
-    go(target);
-    if (showVisuals) setTab('visuals');
   };
 
   // ---------------------------------------------------------------- swipe (touch, pen, trackpad)
@@ -224,57 +212,56 @@ export function StudioScreen() {
     },
   };
 
-  const exerciseState = (p: Page): ExerciseState => {
-    if (p.kind !== 'round') return 'none';
-    if (p.submitted) return 'submitted';
+  const exerciseState = (r: Round): ExerciseState => {
+    if (r.results) return 'graded';
+    if (r.submitted) return 'submitted';
     if (done) return 'done';
-    if (p !== lastRound) return 'skipped';
+    if (r !== newest) return 'skipped';
     return 'open';
   };
 
-  const stackClass = `st-stack${index > 0 ? ' st-stack--before' : ''}${index < pages.length - 1 ? ' st-stack--after' : ''}`;
-  const slideKey = `${index}-${page?.kind ?? 'none'}`;
+  // "Weiter" on a graded round: to the next round, while it is still open.
+  const nextRound = round && index < rounds.length - 1 ? rounds[index + 1] : undefined;
+  const next =
+    round?.results && nextRound && !done
+      ? { label: roundLabel(nextRound), onClick: () => go(index + 1) }
+      : null;
+
+  const stackClass = `st-stack${index > 0 ? ' st-stack--before' : ''}${index < rounds.length - 1 ? ' st-stack--after' : ''}`;
 
   return (
-    <div className="st-studio" data-tab={tab}>
+    <div className="st-studio">
       <header className="st-top">
         <h1 className="er-title">Studio</h1>
-        {pages.length > 0 && <Pager pages={pages} index={index} onGo={go} />}
+        {rounds.length > 1 && <Pager rounds={rounds} index={index} onGo={go} />}
         <BackLink onClick={() => navigate('home')} label="Startseite" />
       </header>
 
       <div className="st-columns">
         {/* ------------------------------------------------ Übung */}
         <div className={`st-col st-col--exercise ${stackClass}`} ref={exerciseCol} {...swipeHandlers}>
-          <div key={slideKey} className={`st-slide st-slide--${direction}`}>
-            {!page || page.kind === 'intro' ? (
-              <ExercisePanel exercise={null} state="none" answers={{}} busy={pending} onChange={() => {}} onSubmit={() => {}} />
-            ) : page.kind === 'review' ? (
-              <ReviewList pages={pages} onGo={go} />
-            ) : (
+          <div key={index} className={`st-slide st-slide--${direction}`}>
+            {round ? (
               <ExercisePanel
-                exercise={page.exercise}
-                state={exerciseState(page)}
-                answers={answers[page.round] ?? {}}
+                exercise={round.exercise}
+                state={exerciseState(round)}
+                answers={answers[round.round] ?? {}}
+                results={round.results}
                 busy={pending}
+                next={next}
                 onChange={(id, values) =>
-                  setAnswers((prev) => ({ ...prev, [page.round]: { ...(prev[page.round] ?? {}), [id]: values } }))
+                  setAnswers((prev) => ({ ...prev, [round.round]: { ...(prev[round.round] ?? {}), [id]: values } }))
                 }
                 onSubmit={onSubmitAnswers}
               />
+            ) : (
+              <ExercisePanel exercise={null} state="none" answers={{}} busy={pending} onChange={() => {}} onSubmit={() => {}} />
             )}
           </div>
-          {lastRound && page !== lastRound && !done && lastRound.kind === 'round' && !lastRound.submitted && (
-            <button type="button" className="st-back-to-current" onClick={() => go(pages.indexOf(lastRound))}>
-              Zur aktuellen Übung →
-            </button>
-          )}
         </div>
 
         {/* ------------------------------------------------ Coach */}
         <section className="st-col st-col--chat st-chat" aria-label="Coach">
-          <ViewSwitch tab={tab} onTab={setTab} />
-
           <div className="st-chat__list" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch mit dem Coach">
             {turns.map((turn, i) => {
               if (turn.role === 'user') {
@@ -289,27 +276,18 @@ export function StudioScreen() {
                 return <MeMessage key={i} text={turn.display ?? turn.content} />;
               }
               if (!turn.reply) return null;
-              const text = turn.reply.chat.filter((b) => !isVisual(b));
-              const visuals = turn.reply.chat.filter(isVisual).length;
-              const target = pageOfTurn.get(i);
-              const exercisePage = turn.reply.exercise ? pages.findIndex((p) => p.kind === 'round' && p.turn === i) : -1;
+              const target = roundOfTurn.get(i);
+              const brought = turn.reply.exercise ? rounds.findIndex((r) => r.turn === i) : -1;
               return (
-                <CoachMessage key={i} active={target === index || exercisePage === index}>
-                  {text.map((b, k) => (
+                <CoachMessage key={i} active={target === index || brought === index}>
+                  {turn.reply.chat.map((b, k) => (
                     <BlockView key={k} block={b} />
                   ))}
-                  {(visuals > 0 || exercisePage >= 0) && (
+                  {brought >= 0 && brought !== index && (
                     <div className="st-msg__links">
-                      {visuals > 0 && (
-                        <button type="button" className="st-pill" onClick={() => openPage(target, true)}>
-                          {visuals} {visuals === 1 ? 'Visual' : 'Visuals'} <span aria-hidden="true">→</span>
-                        </button>
-                      )}
-                      {exercisePage >= 0 && turn.reply.exercise && (
-                        <button type="button" className="st-pill st-pill--quiet" onClick={() => openPage(exercisePage, false)}>
-                          {turn.reply.exercise.title.split(/\s+[—–-]\s+/)[0]} <span aria-hidden="true">←</span>
-                        </button>
-                      )}
+                      <button type="button" className="st-pill st-pill--quiet" onClick={() => go(brought)}>
+                        <span aria-hidden="true">←</span> {roundLabel(rounds[brought])}
+                      </button>
                     </div>
                   )}
                 </CoachMessage>
@@ -360,21 +338,13 @@ export function StudioScreen() {
                   Senden <span aria-hidden="true">→</span>
                 </button>
               </form>
-              {turns.length > 1 && (
+              {rounds.length > 0 && (
                 <button type="button" className="er-link st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE)}>
                   Sitzung beenden
                 </button>
               )}
             </>
           )}
-        </section>
-
-        {/* ------------------------------------------------ Visuals */}
-        <section className={`st-col st-col--visuals ${stackClass}`} ref={visualsCol} aria-label="Visuals" {...swipeHandlers}>
-          <ViewSwitch tab={tab} onTab={setTab} />
-          <div key={slideKey} className={`st-slide st-slide--${direction}`}>
-            <VisualsPanel page={page} pending={pending} />
-          </div>
         </section>
       </div>
     </div>
@@ -383,48 +353,35 @@ export function StudioScreen() {
 
 // ---------------------------------------------------------------- pieces
 
-/** Chat | Visuals: only shown when the screen is too narrow for three panels (see studio.css). */
-function ViewSwitch({ tab, onTab }: { tab: 'chat' | 'visuals'; onTab: (t: 'chat' | 'visuals') => void }) {
-  return (
-    <div className="st-switch" role="tablist" aria-label="Ansicht">
-      {(['chat', 'visuals'] as const).map((t) => (
-        <button key={t} type="button" role="tab" aria-selected={tab === t} className="st-switch__tab" onClick={() => onTab(t)}>
-          {t === 'chat' ? 'Chat' : 'Visuals'}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Pager({ pages, index, onGo }: { pages: Page[]; index: number; onGo: (i: number) => void }) {
+function Pager({ rounds, index, onGo }: { rounds: Round[]; index: number; onGo: (i: number) => void }) {
   return (
     <nav className="st-pager" aria-label="Übungen">
-      <button type="button" className="st-pager__arrow" onClick={() => onGo(index - 1)} disabled={index <= 0} aria-label="Vorherige">
+      <button type="button" className="st-pager__arrow" onClick={() => onGo(index - 1)} disabled={index <= 0} aria-label="Vorherige Übung">
         ←
       </button>
       <ol className="st-pager__dots">
-        {pages.map((p, i) => (
+        {rounds.map((r, i) => (
           <li key={i}>
             <button
               type="button"
               className="st-pager__dot"
               aria-current={i === index ? 'step' : undefined}
-              aria-label={pageLabel(p)}
-              title={pageLabel(p)}
+              aria-label={roundLabel(r)}
+              title={roundLabel(r)}
               onClick={() => onGo(i)}
             />
           </li>
         ))}
       </ol>
       <span className="st-pager__label" aria-live="polite">
-        {pageLabel(pages[index])} · {index + 1}/{pages.length}
+        {roundLabel(rounds[index])} · {index + 1}/{rounds.length}
       </span>
       <button
         type="button"
         className="st-pager__arrow"
         onClick={() => onGo(index + 1)}
-        disabled={index >= pages.length - 1}
-        aria-label="Nächste"
+        disabled={index >= rounds.length - 1}
+        aria-label="Nächste Übung"
       >
         →
       </button>
@@ -454,63 +411,5 @@ function MeMessage({ text }: { text: string }) {
         {text}
       </div>
     </article>
-  );
-}
-
-function VisualsPanel({ page, pending }: { page: Page | undefined; pending: boolean }) {
-  if (!page || page.visuals.length === 0) {
-    const waiting = page?.kind === 'round' && page.submitted && pending;
-    return (
-      <div className="st-visuals st-visuals--empty">
-        <p className="er-label">Visuals</p>
-        <p className="er-lead">{waiting ? 'Der Coach wertet aus …' : 'Noch keine Auswertung.'}</p>
-        <p className="er-muted">
-          {page?.kind === 'round' ? 'Gib die Übung ab: Ergebnis, Fehler und Verlauf erscheinen hier.' : 'Scores, Tabellen und Verläufe des Coaches erscheinen hier.'}
-        </p>
-      </div>
-    );
-  }
-  const heading = page.kind === 'review' ? 'Rückblick' : page.kind === 'round' ? `Auswertung · ${pageLabel(page)}` : 'Vom Coach';
-  return (
-    <div className="st-visuals">
-      <h2 className="st-visuals__title">{heading}</h2>
-      {page.visuals.map((group, g) => (
-        <div key={group.turn} className="st-visuals__group">
-          {g > 0 && <p className="st-caption st-visuals__more">Nachtrag aus dem Chat</p>}
-          {group.blocks.map((b, k) => (
-            <div key={k} className="st-rise" style={{ animationDelay: `${Math.min(k, 6) * 70}ms` }}>
-              <BlockView block={b} />
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ReviewList({ pages, onGo }: { pages: Page[]; onGo: (i: number) => void }) {
-  const rounds = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.kind === 'round');
-  return (
-    <section className="st-exercise" aria-label="Übungen dieser Sitzung">
-      <header className="st-exercise__head">
-        <h2 className="st-exercise__title">Diese Sitzung</h2>
-        <span className="st-caption">{rounds.length} Übungen</span>
-      </header>
-      <ol className="st-review-list">
-        {rounds.map(({ p, i }) =>
-          p.kind === 'round' ? (
-            <li key={i}>
-              <button type="button" className="st-review-list__item" onClick={() => onGo(i)}>
-                <span>{p.exercise.title}</span>
-                <span className="st-caption">
-                  {p.exercise.items.length} {p.exercise.items.length === 1 ? 'Frage' : 'Fragen'} ·{' '}
-                  {p.submitted ? 'abgegeben' : 'nicht abgegeben'} →
-                </span>
-              </button>
-            </li>
-          ) : null,
-        )}
-      </ol>
-    </section>
   );
 }

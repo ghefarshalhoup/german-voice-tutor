@@ -1,7 +1,7 @@
 /*
- * Studio (#/studio): Übung on the left, the coach in the middle, the visuals on the right.
- * The two side panels are one stack of pages that move together. Papier look: ivory panels,
- * serif titles, terracotta for the one main action. Values come from tokens.css.
+ * Studio (#/studio): the worksheet (Übung) on the left, the coach on the right. The worksheet is
+ * a stack of rounds; after grading it shows ✓/✗ and the right answer per item. Papier look:
+ * ivory panels, serif titles, terracotta for the one main action. Values come from tokens.css.
  */
 
 .st-studio {
@@ -25,7 +25,7 @@
 
 .st-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
 }
@@ -39,19 +39,13 @@
   padding: var(--space-6);
 }
 
-/* All three panels fill the window and scroll on their own. */
+/* Both panels fill the window and scroll on their own. */
 .st-col--exercise,
-.st-col--chat,
-.st-col--visuals {
+.st-col--chat {
   height: calc(100vh - 2 * var(--page-padding) - 96px);
   min-height: 560px;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-/* The narrow-screen Chat | Visuals switch: hidden while there is room for three panels. */
-.st-switch {
-  display: none;
 }
 
 /* ---------------------------------------------------------------- Pager (the stack) */
@@ -118,10 +112,7 @@
 
 .st-pager__arrow:focus-visible,
 .st-pager__dot:focus-visible,
-.st-pill:focus-visible,
-.st-switch__tab:focus-visible,
-.st-review-list__item:focus-visible,
-.st-back-to-current:focus-visible {
+.st-pill:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -167,101 +158,6 @@
 @keyframes st-rise {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: none; }
-}
-
-.st-back-to-current {
-  position: sticky;
-  bottom: 0;
-  display: block;
-  margin: var(--space-4) 0 0 auto;
-  padding: var(--space-2) var(--space-4);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  color: var(--color-surface);
-  font-size: var(--text-small);
-  box-shadow: 0 6px 18px -8px rgba(60, 30, 20, 0.45);
-  cursor: pointer;
-}
-
-/* Room under the last row so the floating button never covers it. */
-.st-col--exercise:has(.st-back-to-current) > .st-slide {
-  padding-bottom: var(--space-7);
-}
-
-.st-back-to-current:hover {
-  background: var(--color-accent-active);
-}
-
-/* ---------------------------------------------------------------- Visuals (right) */
-
-.st-visuals {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.st-visuals--empty {
-  height: 100%;
-  min-height: 400px;
-  justify-content: center;
-  align-items: center;
-  text-align: center;
-}
-
-.st-visuals__title {
-  margin: 0;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--color-hairline);
-  font-family: var(--font-serif);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-lead);
-  color: var(--color-ink);
-  line-height: var(--leading-tight);
-}
-
-.st-visuals__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.st-visuals__more {
-  margin: var(--space-3) 0 0;
-  padding-top: var(--space-3);
-  border-top: 1px dashed var(--color-hairline);
-}
-
-/* ---------------------------------------------------------------- Review list (left, Rückblick page) */
-
-.st-review-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.st-review-list__item {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-soft);
-  color: var(--color-ink);
-  font-family: var(--font-serif);
-  font-size: calc(var(--text-body) * 1.15);
-  text-align: left;
-  cursor: pointer;
-}
-
-.st-review-list__item:hover {
-  border-color: var(--color-ink);
 }
 
 /* ---------------------------------------------------------------- Exercise (left) */
@@ -338,7 +234,8 @@
   justify-content: space-between;
 }
 
-.st-item--choice > .st-item__prompt {
+/* A floated legend is laid out like any other row instead of sitting on the card's border. */
+legend.st-item__prompt {
   float: left;
 }
 
@@ -434,6 +331,108 @@
   color: var(--color-body);
 }
 
+/* ---------------------------------------------------------------- Corrections (after grading) */
+
+.st-score {
+  color: var(--color-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.st-item--right {
+  border-color: color-mix(in srgb, var(--st-green) 40%, var(--color-hairline));
+  box-shadow: inset 3px 0 0 0 var(--st-green);
+}
+
+.st-item--wrong {
+  border-color: color-mix(in srgb, var(--st-coral) 50%, var(--color-hairline));
+  box-shadow: inset 3px 0 0 0 var(--st-coral);
+}
+
+.st-item--partly {
+  border-color: color-mix(in srgb, var(--st-amber) 50%, var(--color-hairline));
+  box-shadow: inset 3px 0 0 0 var(--st-amber);
+}
+
+.st-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: var(--space-2);
+  border-radius: 50%;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1;
+  vertical-align: middle;
+  animation: st-rise 320ms var(--ease) both;
+}
+
+.st-mark--right { background: var(--st-green); }
+.st-mark--wrong { background: var(--st-coral); }
+.st-mark--partly { background: var(--st-amber); }
+
+.st-options .st-mark {
+  align-self: center;
+}
+
+/* The right option gets a green ring; a wrong pick turns coral and is struck through. */
+.st-option--correct span {
+  border-color: var(--st-green);
+  box-shadow: inset 0 0 0 1px var(--st-green);
+  color: var(--color-ink);
+}
+
+.st-option--correct input:checked + span {
+  background: var(--st-green);
+  border-color: var(--st-green);
+  color: #fff;
+}
+
+.st-option--wrong input:checked + span {
+  background: var(--st-coral);
+  border-color: var(--st-coral);
+  color: #fff;
+  text-decoration: line-through;
+}
+
+.st-input--right {
+  border-color: var(--st-green);
+}
+
+.st-input--wrong {
+  border-color: var(--st-coral);
+  text-decoration: line-through;
+  text-decoration-color: var(--st-coral);
+}
+
+.st-input--right:disabled,
+.st-input--wrong:disabled {
+  color: var(--color-ink);
+}
+
+.st-feedback {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--color-hairline);
+}
+
+.st-feedback p {
+  margin: 0;
+}
+
+.st-feedback__solution {
+  font-family: var(--font-serif);
+  font-size: var(--text-body);
+  color: var(--color-ink);
+}
+
 .st-exercise__foot {
   display: flex;
   align-items: center;
@@ -516,7 +515,7 @@
   color: var(--color-ink);
 }
 
-/* The message whose visuals are open on the right gets a thin marker line. */
+/* The message that brought or graded the Übung on screen gets a thin marker line. */
 .st-msg--active .st-msg__body {
   box-shadow: -2px 0 0 0 var(--color-accent);
   padding-left: var(--space-3);
@@ -913,50 +912,6 @@
 
 /* ---------------------------------------------------------------- Narrow screens */
 
-/* Below three-panel width: Übung on the left, and one panel on the right that switches
-   between the chat and the visuals. */
-@media (max-width: 1200px) {
-  .st-columns {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .st-switch {
-    flex: none;
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border-radius: var(--radius-pill);
-    background: var(--color-surface-soft);
-    align-self: flex-start;
-  }
-
-  .st-switch__tab {
-    padding: 4px 14px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--color-muted);
-    font-size: var(--text-small);
-    cursor: pointer;
-  }
-
-  .st-switch__tab[aria-selected='true'] {
-    background: var(--color-surface);
-    color: var(--color-ink);
-    box-shadow: 0 0 0 1px var(--color-hairline);
-  }
-
-  .st-col--visuals > .st-switch {
-    margin-bottom: var(--space-4);
-  }
-
-  /* Chat and visuals share the second column; the switch picks one. */
-  .st-studio[data-tab='chat'] .st-col--visuals,
-  .st-studio[data-tab='visuals'] .st-col--chat {
-    display: none;
-  }
-}
-
 @media (max-width: 900px) {
   .st-top {
     grid-template-columns: 1fr auto;
@@ -978,8 +933,7 @@
     overflow: visible;
   }
 
-  .st-col--chat,
-  .st-col--visuals {
+  .st-col--chat {
     height: 80vh;
   }
 
@@ -992,6 +946,7 @@
   .st-slide--next,
   .st-slide--prev,
   .st-rise,
+  .st-mark,
   .st-msg {
     animation: none;
   }

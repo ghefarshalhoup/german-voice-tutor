@@ -90,7 +90,7 @@ EVALUATION = {
             "type": "line_chart",
             "title": "Verlauf",
             "labels": ["010", "011"],
-            "series": [{"name": "Artikel", "values": [50, None]}],
+            "series": [{"name": "Artikel", "values": [50, 75]}],
             "note": None,
         },
         {"type": "pipeline", "title": None, "steps": [{"label": "Kasus", "percent": 100}], "note": None},
@@ -103,8 +103,12 @@ EVALUATION = {
     ],
     "exercise": None,
     "session_done": True,
+    "results": None,
     "profile": {
         "notes": "- Genus: developing (1/2 independent)",
+        "skills": [{"label": "Genus", "status": "developing", "evidence": "1/2 independent"}],
+        "next_step": "Maskuline Nomen ohne Hinweis.",
+        "next_review": "2026-12-08",
         "exercise_counter": 31,
         "session_entry": {"title": "Lesson 012", "results": [{"label": "Genus", "correct": 1, "total": 2}]},
     },
@@ -179,6 +183,8 @@ class StudioRouteTest(unittest.TestCase):
         saved = studio.load_profile()
         assert saved is not None
         self.assertEqual(saved["exercise_counter"], 31)
+        self.assertEqual(saved["skills"][0]["status"], "developing")
+        self.assertEqual(saved["next_review"], "2026-12-08")
         self.assertEqual(saved["sessions_completed"], 1)
         self.assertEqual(saved["history"][0]["title"], "Lesson 012")
         self.assertIn("date", saved["history"][0])
@@ -190,6 +196,83 @@ class StudioRouteTest(unittest.TestCase):
         self.assertIn("Genus: developing", fake.responses.create.call_args.kwargs["input"][0]["content"])
         self.post(fake, history)
         self.assertEqual(studio.load_profile()["sessions_completed"], 2)
+
+    def test_grading_returns_per_item_results_and_the_next_exercise(self) -> None:
+        graded = {
+            "chat": [
+                {
+                    "type": "scorecard",
+                    "title": "Übung 031",
+                    "rows": [{"label": "Genus", "correct": 1, "total": 2, "note": None}],
+                    "diagnosis": "Maskulin fehlt noch.",
+                },
+                {"type": "text", "text": "Nächste Übung: nur maskuline Nomen."},
+            ],
+            "exercise": {**LESSON["exercise"], "title": "Übung 032 — Maskulin"},
+            "results": [
+                {"id": "1", "verdict": "wrong", "solution": "der", "note": "-er Geräte: maskulin"},
+                {"id": "2", "verdict": "partly", "solution": "einen · ruhigen", "note": None},
+                {"id": "3", "verdict": "right", "solution": None, "note": None},
+            ],
+            "session_done": False,
+            "profile": None,
+        }
+        history = [
+            {"role": "assistant", "content": json.dumps(LESSON)},
+            {"role": "user", "content": "ANTWORTEN zu „Übung 031“\n1. Computer → das\n(Zeit bisher: 4 Min.)"},
+        ]
+        res = self.post(_client(graded), history)
+        self.assertEqual(res.status_code, 200, res.text)
+        reply = res.json()["reply"]
+        self.assertEqual([r["verdict"] for r in reply["results"]], ["wrong", "partly", "right"])
+        self.assertEqual(reply["exercise"]["title"], "Übung 032 — Maskulin")
+        self.assertFalse(res.json()["profileSaved"])
+        self.assertIsNone(studio.load_profile())
+
+    def test_guards_drop_one_point_charts_and_fix_scores(self) -> None:
+        sloppy = {
+            "chat": [
+                {
+                    "type": "scorecard",
+                    "title": None,
+                    "rows": [
+                        {"label": "Genus", "correct": 12, "total": 10, "note": None},
+                        {"label": "Leer", "correct": 0, "total": 0, "note": None},
+                    ],
+                    "diagnosis": None,
+                },
+                {
+                    "type": "line_chart",
+                    "title": "Ein Punkt",
+                    "labels": ["005"],
+                    "series": [{"name": "Genus", "values": [40]}],
+                    "note": None,
+                },
+                {
+                    "type": "line_chart",
+                    "title": "Zwei Punkte",
+                    "labels": ["004", "005"],
+                    "series": [{"name": "Genus", "values": [130, 40, 50]}, {"name": "Neu", "values": [None, 40]}],
+                    "note": None,
+                },
+                {"type": "pipeline", "title": None, "steps": [{"label": "Kasus", "percent": -5}], "note": None},
+            ],
+            "exercise": None,
+            "results": None,
+            "session_done": False,
+            # A profile outside the session's end is ignored.
+            "profile": EVALUATION["profile"],
+        }
+        res = self.post(_client(sloppy), [{"role": "user", "content": "Hallo"}])
+        self.assertEqual(res.status_code, 200, res.text)
+        chat = res.json()["reply"]["chat"]
+        self.assertEqual([b["type"] for b in chat], ["scorecard", "line_chart", "pipeline"])
+        self.assertEqual(chat[0]["rows"], [{"label": "Genus", "correct": 10, "total": 10, "note": None}])
+        self.assertEqual(chat[1]["title"], "Zwei Punkte")
+        self.assertEqual(chat[1]["series"], [{"name": "Genus", "values": [100.0, 40.0]}])
+        self.assertEqual(chat[2]["steps"][0]["percent"], 0)
+        self.assertIsNone(res.json()["reply"]["profile"])
+        self.assertIsNone(studio.load_profile())
 
     def test_conversation_starting_with_the_coach_gets_the_start_turn(self) -> None:
         fake = _client(GREETING)
