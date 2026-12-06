@@ -1,10 +1,11 @@
-/** Hash routes: #/ (home), #/chat, #/stimme, #/studio, #/alt (the original screen). */
+/** Hash routes: #/ (home), #/studio, #/stimme, #/profil; #/chat and #/alt (the original screen)
+ * still work but are no longer on Home. */
 
-export type Route = 'home' | 'chat' | 'stimme' | 'studio' | 'alt';
+export type Route = 'home' | 'chat' | 'stimme' | 'studio' | 'profil' | 'alt';
 
 export function routeFromHash(hash: string): Route {
   const path = hash.replace(/^#\/?/, '').split(/[/?]/)[0];
-  if (path === 'chat' || path === 'stimme' || path === 'studio' || path === 'alt') return path;
+  if (path === 'chat' || path === 'stimme' || path === 'studio' || path === 'profil' || path === 'alt') return path;
   return 'home';
 }
 

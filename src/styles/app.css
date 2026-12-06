@@ -204,9 +204,78 @@
   justify-content: center;
 }
 
-.er-home__choices .er-button {
-  min-width: 180px;
-  min-height: 56px;
+.er-home__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* The two ways to practise: big tiles with a name and one line on what happens there. */
+.er-home__choices {
+  gap: var(--space-5);
+}
+
+.er-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  width: 240px;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--color-ink);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.er-choice:hover {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.er-choice--primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.er-choice--primary:hover {
+  border-color: var(--color-accent-active);
+  background: var(--color-accent-active);
+  color: var(--color-on-accent);
+}
+
+.er-choice:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.er-choice__title {
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  line-height: var(--leading-tight);
+}
+
+.er-choice__sub {
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  opacity: 0.8;
+}
+
+@media (max-width: 560px) {
+  .er-home__choices {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .er-choice {
+    width: 100%;
+  }
 }
 
 /* ---------------------------------------------------------------- Topic wheel */

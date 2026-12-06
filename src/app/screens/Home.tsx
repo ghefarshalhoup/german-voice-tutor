@@ -1,26 +1,38 @@
 import { navigate } from '../router';
-import { Button, Card } from '../ui';
+import { Card } from '../ui';
 
-/** Figma 20:730: wordmark, the question, pale Chat and Studio buttons and the terracotta Stimme button. */
+/**
+ * Milestone 4 Home: two ways to practise and one place to see what was saved.
+ *
+ *   einfach reden                         Profil →
+ *        [ Studio ]          [ Stimme ]
+ *     Mit dem Coach üben   Deutsch sprechen
+ *
+ * Chat (#/chat) and the original screen (#/alt) still work by address; they are no longer on
+ * Home because the Studio holds the conversation now.
+ */
 export function Home() {
   return (
     <Card className="er-home" label="einfach reden">
-      <h1 className="er-wordmark">einfach reden</h1>
+      <header className="er-home__head">
+        <h1 className="er-wordmark">einfach reden</h1>
+        <button type="button" className="er-link" onClick={() => navigate('profil')}>
+          Profil <span aria-hidden="true">→</span>
+        </button>
+      </header>
       <div className="er-center er-grow" style={{ justifyContent: 'center' }}>
         <p className="er-lead">was soll es sein?</p>
         <div className="er-home__choices">
-          <Button variant="secondary" onClick={() => navigate('chat')}>
-            Chat
-          </Button>
-          <Button variant="secondary" onClick={() => navigate('studio')}>
-            Studio
-          </Button>
-          <Button onClick={() => navigate('stimme')}>Stimme</Button>
+          <button type="button" className="er-choice" onClick={() => navigate('studio')}>
+            <span className="er-choice__title">Studio</span>
+            <span className="er-choice__sub">Mit dem Coach üben</span>
+          </button>
+          <button type="button" className="er-choice er-choice--primary" onClick={() => navigate('stimme')}>
+            <span className="er-choice__title">Stimme</span>
+            <span className="er-choice__sub">Deutsch sprechen</span>
+          </button>
         </div>
       </div>
-      <a className="er-link er-muted" href="#/alt" style={{ alignSelf: 'center' }}>
-        Alte Ansicht
-      </a>
     </Card>
   );
 }

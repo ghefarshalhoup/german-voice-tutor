@@ -1,11 +1,12 @@
 /**
- * einfach reden: the Milestone 2 app. A tiny hash router keeps the screens apart:
+ * einfach reden. A tiny hash router keeps the screens apart:
  *
- *   #/        Home
- *   #/chat    Chat path (start → conversation)
+ *   #/        Home: Studio, Stimme, Profil
+ *   #/chat    Chat path (start → conversation); no longer on Home
  *   #/stimme  Voice path (start → call → Rückblick)
  *   #/studio  Studio: Übung on the left, coach on the right (Milestone 3)
- *   #/alt     the original single-screen tutor, unchanged
+ *   #/profil  the learner profile and saved phrases (Milestone 4)
+ *   #/alt     the original single-screen tutor, unchanged; no longer on Home
  */
 
 import { useEffect, useState } from 'react';
@@ -14,6 +15,7 @@ import { Home } from './screens/Home';
 import { ChatFlow } from './screens/ChatFlow';
 import { StimmeFlow } from './screens/StimmeFlow';
 import { StudioScreen } from './studio/StudioScreen';
+import { Profil } from './screens/Profil';
 import { routeFromHash, type Route } from './router';
 
 export function App() {
@@ -33,6 +35,7 @@ export function App() {
       {route === 'chat' && <ChatFlow />}
       {route === 'stimme' && <StimmeFlow />}
       {route === 'studio' && <StudioScreen />}
+      {route === 'profil' && <Profil />}
     </div>
   );
 }

@@ -114,10 +114,12 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 
 | Route | Screen |
 |---|---|
-| `#/` | Home: Chat or Stimme |
-| `#/chat` | „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
+| `#/` | Home: Studio or Stimme, and Profil in the corner |
+| `#/studio` | the Studio: worksheet and coach (see below) |
+| `#/profil` | the learner profile (a placeholder until Milestone 4 step 3) |
+| `#/chat` | not on Home any more: „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
 | `#/stimme` | mood (locker / geduldig / streng), length (5 / 10 / 15 Min) and voice (weiblich / männlich), the call, then the Rückblick |
-| `#/alt` | the original screen |
+| `#/alt` | not on Home any more: the original screen |
 
 - **Chat** (`POST /api/chat`): the browser keeps the history and sends it each turn; the
   server keeps nothing. Allowed topics only, 1000 characters per message, last 20 turns.
