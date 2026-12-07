@@ -72,11 +72,19 @@ export interface ItemResult {
   note?: string | null;
 }
 
+/** Two short lines for the top of a graded worksheet. */
+export interface ResultSummary {
+  good: string;
+  practise: string;
+}
+
 export interface StudioReply {
   chat: Block[];
   exercise: Exercise | null;
   /** Only in a reply that grades answers. Older saved replies have no such field. */
   results?: ItemResult[] | null;
+  /** Only in a reply that grades answers (newer replies). */
+  summary?: ResultSummary | null;
   session_done: boolean;
   profile: unknown;
 }

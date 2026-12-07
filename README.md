@@ -149,8 +149,8 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
 
 ## Milestone 3 and 4: Studio
 
-`#/studio` has two panels: the worksheet (Übung) on the left and the conversation with the
-coach on the right. The coach follows the Adaptive Learning Studio skill
+`#/studio` has the worksheet (Übung) as the main canvas and the coach in a narrow rail on the
+right. The coach follows the Adaptive Learning Studio skill
 (`backend/studio_skill.md`) plus a short app contract in `backend/studio.py`:
 
 1. It talks first: what was practised last time, a review if one is due, and two or three
@@ -158,14 +158,16 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
 2. Learner and coach agree on the scope, the style (choice or gaps; free text for production)
    and the set size (items per Übung). The coach then puts the first Übung on the left.
 3. **Abgeben** sends the answers (with item ids and the minutes used so far). The coach grades
-   them: every item on the worksheet gets ✓, ✗ or ◐ and the right answer; the chat gets a short
-   score and one line on what comes next. The next Übung is already chosen from that result;
-   **Weiter** opens it.
+   them: every item on the worksheet gets ✓, ✗ or ◐ and the right answer, and the top of the
+   sheet shows the score („4 / 6 richtig“), two short lines (what went well, what to look at
+   again) and **Weiter**. Charts and tables of that grading sit behind **Bericht anzeigen**; the
+   chat keeps one line on what comes next. The next Übung is already chosen from that result.
 4. A session is as many Übungen as the learner wants. Only **Sitzung beenden** ends it, with
    the Rückblick (score, trend, progress) and a rewritten learner profile.
 
 - `POST /api/studio` takes the whole conversation (empty to start) and returns one reply:
-  `{ chat: blocks[], exercise | null, results | null, session_done, profile | null }`,
+  `{ chat: blocks[], exercise | null, results | null, summary | null, session_done, profile | null }`,
+  where `summary` is `{ good, practise }` on a graded turn and null otherwise,
   enforced with Structured Outputs and validated again on the server. Model: `STUDIO_MODEL`
   (default `gpt-6.2-sol`).
 - Guards in code (`apply_guards`): charts with fewer than two points are dropped, scores are
@@ -189,7 +191,12 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
 - Earlier rounds stay reachable with ← / →, the dots, or a swipe, with their answers and
   corrections. The rounds are derived from the conversation (`src/app/studio/pages.ts`);
   nothing extra is stored.
-- Below 900 px the two panels stack.
+- **Feedback DE / EN** (in the coach rail, remembered): the language of the coach's
+  explanations, sent as `feedbackLanguage`. Exercises, examples and solutions stay German.
+- After Sitzung beenden the Rückblick is the last page of the sheet; the chat links to it.
+- Keyboard: 1–9 pick an option and move on, ↑ / ↓ change the question, Enter submits,
+  ← / → change the page.
+- Below 1080 px the rail moves under the sheet.
 - The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
   ChatGPT conversation.
 
@@ -197,8 +204,10 @@ coach on the right. The coach follows the Adaptive Learning Studio skill
 
 One app with two ways to practise and one place to see what was saved:
 
-- **Home** (`#/`): Studio („Mit dem Coach üben“), Stimme („Deutsch sprechen“), Profil in the
-  top-right corner. Chat and the original screen are off Home; `#/chat` and `#/alt` still work.
+- **Home** (`#/`): a greeting, two tiles (Studio with the next step, Stimme with its
+  settings) and a progress line. A top bar with Studio | Stimme | Profil is on every screen
+  (hidden during a call). Chat and the original screen are off Home; `#/chat` and `#/alt`
+  still work.
 - **Studio** (`#/studio`): see above. Corrections appear on the worksheet, a session runs as
   many Übungen as you like, and only Sitzung beenden ends it.
 - **Stimme** (`#/stimme`): one „Gespräch starten“ button; mood, length and voice behind
@@ -211,6 +220,13 @@ One app with two ways to practise and one place to see what was saved:
 
 Milestone 4 is done when you can finish a Studio session, make a call and save a phrase, then
 reload and find both in Profil.
+
+## Design
+
+„Quiet and sharp“: a light grey page with white surfaces and soft shadows instead of borders,
+one blue accent for the main action, focus and progress, green and red only next to ✓ / ✗.
+Inter for the interface, Newsreader (serif) only for German text: prompts, options, answers,
+solutions and the words the coach puts in bold. Every value lives in `src/styles/tokens.css`.
 
 ## Tests
 

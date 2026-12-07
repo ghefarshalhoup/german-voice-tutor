@@ -1102,6 +1102,8 @@ class StudioRequest(BaseModel):
     # Set only by the "Sitzung beenden" button: this turn ends the session. The same id on a
     # retry never saves the session twice.
     finishId: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    # The language of the coach's explanations (the DE/EN switch). Exercises stay German.
+    feedbackLanguage: studio.FeedbackLanguage = "en"
 
 
 class StudioResponse(BaseModel):
@@ -1123,7 +1125,12 @@ def studio_turn(req: StudioRequest):
             raise HTTPException(status_code=400, detail="a learner message is too long")
     client = get_openai_client()
     try:
-        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages], finish_id=req.finishId)
+        reply, saved = studio.run_turn(
+            client,
+            [m.model_dump() for m in req.messages],
+            finish_id=req.finishId,
+            feedback_language=req.feedbackLanguage,
+        )
     except studio.StudioError as exc:
         _agent_log.warning("studio: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

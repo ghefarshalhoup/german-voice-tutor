@@ -8,8 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CallLength, Mood, VoiceGender } from '../api';
-import { navigate } from '../router';
-import { BackLink, Button, Card, StillOrb } from '../ui';
+import { Button, Card, StillOrb } from '../ui';
 import type { ChatMessage, SavedPhrase } from '../../voice/tutorSession';
 import { CallScreen } from './CallScreen';
 import { RueckblickCard } from './RueckblickCard';
@@ -126,7 +125,6 @@ export function StimmeFlow() {
     <Card className="er-stimme" label="Stimme">
       <div className="er-card__head">
         <h1 className="er-title">Stimme</h1>
-        <BackLink onClick={() => navigate('home')} label="Startseite" />
       </div>
 
       <div className="er-center er-grow" style={{ justifyContent: 'center' }}>

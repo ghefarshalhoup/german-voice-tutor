@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react';
 import { fetchPhrases, fetchProfile, resetProfile, type SavedPhrase, type StudioProfile } from '../api';
 import { navigate } from '../router';
 import { rich } from '../studio/Blocks';
-import { BackLink, Button, Card } from '../ui';
+import { Button, Card } from '../ui';
 
 type Status = NonNullable<StudioProfile['skills']>[number]['status'];
 
@@ -88,7 +88,6 @@ export function Profil() {
     <Card className="er-card--wide er-profil" label="Profil">
       <header className="er-card__head">
         <h1 className="er-title">Profil</h1>
-        <BackLink onClick={() => navigate('home')} label="Startseite" />
       </header>
 
       {failed && (

@@ -232,6 +232,37 @@ class StudioRouteTest(unittest.TestCase):
         self.assertFalse(res.json()["profileSaved"])
         self.assertIsNone(studio.load_profile())
 
+        # With a summary, the two lines reach the browser next to the results.
+        summary = {"good": "**das Fenster** richtig.", "practise": "Maskulin bei **der Computer**."}
+        res = self.post(_client({**graded, "summary": summary}), history)
+        self.assertEqual(res.json()["reply"]["summary"], summary)
+
+    def test_a_summary_without_results_is_dropped(self) -> None:
+        stray = {**GREETING, "summary": {"good": "Gut.", "practise": "Nichts."}}
+        res = self.post(_client(stray), [])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIsNone(res.json()["reply"]["summary"])
+
+    def test_feedback_language_reaches_the_coach(self) -> None:
+        fake = _client(GREETING, GREETING)
+        self.post(fake, [])
+        developer = fake.responses.create.call_args.kwargs["input"][0]["content"]
+        self.assertIn("# Feedback language\nEnglish.", developer)
+        with patch.object(server, "get_openai_client", return_value=fake):
+            res = self.http.post("/api/studio", json={"messages": [], "feedbackLanguage": "de"})
+        self.assertEqual(res.status_code, 200, res.text)
+        developer = fake.responses.create.call_args.kwargs["input"][0]["content"]
+        self.assertIn("# Feedback language\nDeutsch.", developer)
+        self.assertIn("solutions stay German", developer)
+        self.assertNotIn("Explanations in English", developer)
+
+    def test_unknown_feedback_language_is_rejected(self) -> None:
+        fake = _client(GREETING)
+        with patch.object(server, "get_openai_client", return_value=fake):
+            res = self.http.post("/api/studio", json={"messages": [], "feedbackLanguage": "fr"})
+        self.assertEqual(res.status_code, 422)
+        fake.responses.create.assert_not_called()
+
     def test_guards_drop_one_point_charts_and_fix_scores(self) -> None:
         sloppy = {
             "chat": [

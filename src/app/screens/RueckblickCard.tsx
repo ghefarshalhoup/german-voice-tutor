@@ -85,7 +85,12 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
   return (
     <Card className="er-card--wide" label="Rückblick">
       <div className="er-card__head">
-        <h1 className="er-visually-hidden">Rückblick</h1>
+        <div className="er-rueckblick__title">
+          <h1 className="er-title">Rückblick</h1>
+          <span className="er-muted">
+            {mood.charAt(0).toUpperCase() + mood.slice(1)} · {length} Min
+          </span>
+        </div>
         <div className="er-tabs" role="tablist" aria-label="Ansicht" onKeyDown={onTabKey}>
           {VIEWS.map((v) => (
             <button
@@ -103,9 +108,6 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
             </button>
           ))}
         </div>
-        <span className="er-muted">
-          {mood.charAt(0).toUpperCase() + mood.slice(1)} · {length} Min
-        </span>
       </div>
 
       <div id="er-rueckblick-panel" className="er-grow" role="tabpanel" aria-labelledby={`er-tab-${view}`}>

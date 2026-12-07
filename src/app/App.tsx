@@ -17,6 +17,7 @@ import { StimmeFlow } from './screens/StimmeFlow';
 import { StudioScreen } from './studio/StudioScreen';
 import { Profil } from './screens/Profil';
 import { routeFromHash, type Route } from './router';
+import { AppBar } from './ui';
 
 export function App() {
   const [route, setRoute] = useState<Route>(() => routeFromHash(window.location.hash));
@@ -30,12 +31,15 @@ export function App() {
   if (route === 'alt') return <GermanTutorScreen />;
 
   return (
-    <div className="er-app">
-      {route === 'home' && <Home />}
-      {route === 'chat' && <ChatFlow />}
-      {route === 'stimme' && <StimmeFlow />}
-      {route === 'studio' && <StudioScreen />}
-      {route === 'profil' && <Profil />}
+    <div className="er-app" data-route={route}>
+      <AppBar route={route} />
+      <div className="er-main">
+        {route === 'home' && <Home />}
+        {route === 'chat' && <ChatFlow />}
+        {route === 'stimme' && <StimmeFlow />}
+        {route === 'studio' && <StudioScreen />}
+        {route === 'profil' && <Profil />}
+      </div>
     </div>
   );
 }

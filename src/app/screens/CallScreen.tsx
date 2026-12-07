@@ -72,6 +72,13 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
   const [elapsed, setElapsed] = useState(0);
   const [saved, setSaved] = useState<ReadonlyArray<SavedPhrase>>([]);
   const [toast, setToast] = useState<string | null>(null);
+
+  // A call is a focus mode: the app bar hides its navigation until the call ends.
+  useEffect(() => {
+    const app = document.querySelector('.er-app');
+    app?.setAttribute('data-focus', 'call');
+    return () => app?.removeAttribute('data-focus');
+  }, []);
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const connectedAt = useRef<number | null>(null);

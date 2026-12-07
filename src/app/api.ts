@@ -82,9 +82,16 @@ export const resetProfile = () => postJson<{ ok: boolean; backup: string | null 
 /**
  * One Studio turn: the whole conversation so far (empty to start a session). finishId is set
  * only by the "Sitzung beenden" button; a retry sends the same id, so the session is saved once.
+ * feedbackLanguage is the language of the coach's explanations; exercises stay German.
  */
-export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>, finishId?: string) {
-  return postJson<StudioResponse>('/api/studio', finishId ? { messages, finishId } : { messages });
+export type FeedbackLanguage = 'de' | 'en';
+
+export function sendStudio(
+  messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>,
+  finishId?: string,
+  feedbackLanguage: FeedbackLanguage = 'en',
+) {
+  return postJson<StudioResponse>('/api/studio', finishId ? { messages, finishId, feedbackLanguage } : { messages, feedbackLanguage });
 }
 
 export interface Correction {

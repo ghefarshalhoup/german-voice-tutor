@@ -4,10 +4,28 @@
  * A round is one Übung: the coach turn that brought it, whether it was handed in (an ANTWORTEN
  * message follows it) and the coach's per-item results once graded. The worksheet on the left
  * shows one round at a time; earlier rounds stay reachable with the pager, answers and
- * corrections included. Every block the coach sends stays in the chat.
+ * corrections included.
+ *
+ * The visual blocks of the reply that graded a round (scorecard, tables, cards) belong to that
+ * round: the worksheet shows them in its report, and the chat only links there. The visuals of
+ * the session's last reply form the Rückblick page after the last round.
  */
 
-import type { Exercise, ItemResult, StudioTurn } from './types';
+import type { Block, Exercise, ItemResult, ResultSummary, StudioTurn } from './types';
+
+export const VISUAL_TYPES = new Set<Block['type']>([
+  'scorecard',
+  'error_table',
+  'comparison',
+  'noun_cards',
+  'line_chart',
+  'pipeline',
+  'progress_log',
+]);
+
+export function isVisual(block: Block): boolean {
+  return VISUAL_TYPES.has(block.type);
+}
 
 export interface Round {
   round: number; // 0-based number of the Übung in this session
@@ -16,6 +34,8 @@ export interface Round {
   submitted: boolean;
   gradedBy: number | null; // the coach turn that graded it
   results: Record<string, ItemResult> | null;
+  summary: ResultSummary | null;
+  report: Block[]; // the visual blocks of the grading reply
 }
 
 export const ANSWERS_PREFIX = 'ANTWORTEN';
@@ -51,6 +71,8 @@ export function deriveRounds(turns: ReadonlyArray<StudioTurn>): Derived {
     if (results && results.length > 0 && last?.submitted && !last.results) {
       last.results = Object.fromEntries(results.map((r) => [r.id, r]));
       last.gradedBy = index;
+      last.summary = turn.reply.summary ?? null;
+      last.report = turn.reply.chat.filter(isVisual);
       roundOfTurn.set(index, rounds.length - 1);
     }
 
@@ -62,6 +84,8 @@ export function deriveRounds(turns: ReadonlyArray<StudioTurn>): Derived {
         submitted: false,
         gradedBy: null,
         results: null,
+        summary: null,
+        report: [],
       });
       // A reply that grades one round and brings the next points at the graded one first.
       if (!roundOfTurn.has(index)) roundOfTurn.set(index, rounds.length - 1);
