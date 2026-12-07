@@ -17,7 +17,9 @@ POST /voice/realtime/session      client secret + settings for a Realtime WebRTC
 POST /voice/tools/save_phrase     apply one save_phrase tool call (idempotent by callId)
 GET  /voice/phrases               the saved phrases (readback)
 POST /voice/token                 (legacy) create a LiveKit room and a browser token
-POST /agent/tutor/feedback        feedback report on a finished conversation
+POST /agent/tutor/feedback        feedback report on a finished conversation (writes character memory)
+POST /api/chat                    one reply from the text chat coach (Milestone 2)
+POST /api/rueckblick              corrections for a finished call, without the memory write (Milestone 2)
 """
 
 from __future__ import annotations
@@ -42,8 +44,10 @@ _BACKEND = Path(__file__).resolve().parent
 load_dotenv(_BACKEND / ".env.local")
 load_dotenv(_BACKEND / ".env")
 
+import coach  # noqa: E402
 import phrase_bank  # noqa: E402
 import realtime  # noqa: E402
+import studio  # noqa: E402
 import tutor_memory  # noqa: E402
 from scenarios import (  # noqa: E402
     CORRECTION_MODES,
@@ -505,11 +509,29 @@ def _parse_tutor_feedback_json(raw: str) -> TutorFeedbackResponse:
         )
 
 
+def _call_feedback_user_message(feedback_style: str, transcript: str) -> str:
+    """Rückblick after a mood call: no scenario, character, level or correction-mode lines,
+    only the feedback style and the transcript."""
+    style_prompt = FEEDBACK_STYLES[validate_feedback_style(feedback_style)]["prompt"]
+    return (
+        f"Feedback style: {feedback_style}\n"
+        "Feedback language: English\n\n"
+        f"{style_prompt}\n\n"
+        "Transcript:\n"
+        f"{transcript}\n\n"
+        "Return the JSON feedback now."
+    )
+
+
 def run_tutor_feedback(
     client: "OpenAI",
     req: TutorFeedbackRequest,
 ) -> TutorFeedbackResponse:
     transcript = _format_tutor_feedback_transcript(req.messages)
+    return _run_feedback_model(client, _build_tutor_feedback_user_message(req, transcript))
+
+
+def _run_feedback_model(client: "OpenAI", user_message: str) -> TutorFeedbackResponse:
     response = client.chat.completions.create(  # type: ignore[attr-defined]
         model=TUTOR_FEEDBACK_MODEL,
         temperature=0.2,
@@ -517,10 +539,7 @@ def run_tutor_feedback(
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": TUTOR_FEEDBACK_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": _build_tutor_feedback_user_message(req, transcript),
-            },
+            {"role": "user", "content": user_message},
         ],
     )
     raw = _extract_openai_message_text(response)
@@ -731,9 +750,16 @@ def tutor_prompt_preview(req: TutorPromptPreviewRequest):
 # ---------------------------------------------------------------------------
 
 
+CallMood = Literal["locker", "geduldig", "streng"]
+CallLength = Literal[5, 10, 15]
+VoiceGender = Literal["weiblich", "maennlich"]
+
+
 class VoiceTokenRequest(BaseModel):
-    scenario: str
-    level: str
+    # Required for the original screen. A Milestone 2 call sends only mood + length (and
+    # optionally voiceGender) and uses none of these.
+    scenario: Optional[str] = None
+    level: Optional[str] = None
     vibe: Optional[str] = None  # character key
     correctionMode: Optional[str] = None  # live correction behavior
     stretch: Optional[str] = None  # how far above level the character reaches
@@ -744,6 +770,9 @@ class VoiceTokenRequest(BaseModel):
     preparedContext: Optional[str] = None
     extraRuntimeInstructions: Optional[str] = None
     finalPrompt: Optional[str] = None
+    mood: Optional[CallMood] = None  # Milestone 2 call: tone, corrections, initiative
+    length: Optional[CallLength] = None  # Milestone 2 call: minutes
+    voiceGender: Optional[VoiceGender] = None  # Milestone 2 call: weiblich -> marin, maennlich -> cedar
 
 
 class VoiceTokenResponse(BaseModel):
@@ -765,8 +794,25 @@ def _requested_voice(req: VoiceTokenRequest) -> tuple[str, str, str]:
     return resolve_tutor_voice(provider, key, voice_id)
 
 
+def _is_mood_call(req: VoiceTokenRequest) -> bool:
+    """A Milestone 2 call sends mood + length (and maybe voiceGender), never prompt text."""
+    if (req.mood is None) != (req.length is None):
+        raise HTTPException(status_code=400, detail="mood and length must be sent together")
+    if req.mood is None:
+        if req.voiceGender is not None:
+            raise HTTPException(status_code=400, detail="voiceGender needs mood and length")
+        return False
+    if req.promptMode != "default" or any(
+        (v or "").strip() for v in (req.preparedContext, req.extraRuntimeInstructions, req.finalPrompt)
+    ):
+        raise HTTPException(status_code=400, detail="a mood call does not accept prompt text")
+    return True
+
+
 def _validated_session(req: VoiceTokenRequest) -> dict[str, Any]:
     """Validate the session settings shared by both voice transports (400 on bad input)."""
+    if not req.scenario or not req.level:
+        raise HTTPException(status_code=400, detail="scenario and level are required")
     try:
         prompt_mode = validate_prompt_mode(req.promptMode)
         scenario, level = validate_tutor_config(req.scenario, req.level)
@@ -807,6 +853,8 @@ def _session_prompt(req: VoiceTokenRequest, s: dict[str, Any], memory_note: str 
 
 @app.post("/voice/token", response_model=VoiceTokenResponse)
 async def voice_token(req: VoiceTokenRequest):
+    if req.mood is not None or req.length is not None or req.voiceGender is not None:
+        raise HTTPException(status_code=400, detail="mood calls use /voice/realtime/session")
     s = _validated_session(req)
     prompt_mode, scenario, level, vibe = s["prompt_mode"], s["scenario"], s["level"], s["vibe"]
     correction_mode, stretch = s["correction_mode"], s["stretch"]
@@ -879,22 +927,36 @@ class RealtimeSessionResponse(BaseModel):
     callsUrl: str
     model: str
     voice: str
-    opener: str  # the character's first line for this scene
+    opener: str  # the character's first line; "" for a mood call (the model greets on its own)
+    wrapUpNote: Optional[str] = None  # mood calls: the hidden note the app sends ~1 min before the end
 
 
 @app.post("/voice/realtime/session", response_model=RealtimeSessionResponse)
 def realtime_session(req: VoiceTokenRequest):
-    """Build the session (character prompt, memory, voice, tools) and return a client
-    secret bound to it. The voice picker's provider voices do not apply: Realtime speaks
-    with one configured voice (REALTIME_VOICE)."""
-    s = _validated_session(req)
-    memory_note = tutor_memory.format_note_for_prompt(s["vibe"])
+    """Build the session and return a client secret bound to it.
+
+    Original screen: character prompt, memory, the configured voice (REALTIME_VOICE), server_vad.
+    Mood call (Milestone 2): only language, mood, length and timing (coach.call_prompt), no
+    character, situation or memory; the voice from voiceGender; semantic_vad, low eagerness."""
     cfg = realtime.settings()
+    if _is_mood_call(req):
+        assert req.mood is not None and req.length is not None
+        prompt = coach.call_prompt(req.mood, req.length)
+        voice = coach.call_voice(req.voiceGender)
+        turn_detection: Optional[dict[str, Any]] = dict(coach.CALL_TURN_DETECTION)
+        opener = ""
+    else:
+        s = _validated_session(req)
+        prompt = _session_prompt(req, s, tutor_memory.format_note_for_prompt(s["vibe"]))
+        voice = cfg["voice"]
+        turn_detection = None
+        opener = get_tutor_opener(s["scenario"])
     session = realtime.build_session(
-        _session_prompt(req, s, memory_note),
+        prompt,
         model=cfg["model"],
-        voice=cfg["voice"],
+        voice=voice,
         transcribe_model=cfg["transcribeModel"],
+        turn_detection=turn_detection,
     )
     try:
         secret = realtime.create_client_secret(session)
@@ -906,8 +968,9 @@ def realtime_session(req: VoiceTokenRequest):
         expiresAt=secret.get("expiresAt"),
         callsUrl=realtime.CALLS_URL,
         model=cfg["model"],
-        voice=cfg["voice"],
-        opener=get_tutor_opener(s["scenario"]),
+        voice=voice,
+        opener=opener,
+        wrapUpNote=coach.CALL_WRAP_UP_NOTE if req.mood else None,
     )
 
 
@@ -949,6 +1012,138 @@ class PhraseListResponse(BaseModel):
 @app.get("/voice/phrases", response_model=PhraseListResponse)
 def phrases():
     return PhraseListResponse(phrases=phrase_bank.list_phrases())
+
+
+# ---------------------------------------------------------------------------
+# Milestone 2: text chat coach
+# ---------------------------------------------------------------------------
+
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=coach.CHAT_MAX_MESSAGE_CHARS)
+
+
+class ChatRequest(BaseModel):
+    topic: Literal["artikel", "satzbau", "wortschatz"]
+    # The browser keeps the history and sends it every turn; only the last turns are used.
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=200)
+
+
+class ChatResponse(BaseModel):
+    reply: str
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(req: ChatRequest):
+    last = req.messages[-1]
+    if last.role != "user" or not last.content.strip():
+        raise HTTPException(status_code=400, detail="the last message must be the learner's")
+    client = get_openai_client()
+    try:
+        reply = coach.run_chat(client, req.topic, [m.model_dump() for m in req.messages])
+    except Exception as exc:  # the SDK raises many types; the browser only needs "it failed"
+        _agent_log.warning("chat: model call failed: %s", exc)
+        raise HTTPException(status_code=502, detail="the chat model is not reachable right now")
+    if not reply:
+        raise HTTPException(status_code=502, detail="the chat model returned no text")
+    return ChatResponse(reply=reply)
+
+
+# ---------------------------------------------------------------------------
+# Milestone 2: Rückblick after a call (feedback without the character-memory write)
+# ---------------------------------------------------------------------------
+
+
+class RueckblickRequest(BaseModel):
+    mood: CallMood
+    length: CallLength
+    messages: list[TutorFeedbackMessage] = Field(max_length=400)
+
+
+class RueckblickResponse(BaseModel):
+    tooShort: bool = False
+    corrections: list[TutorCorrection] = Field(default_factory=list)
+    oneBigWin: str = ""
+    levelEstimate: str = ""
+
+
+@app.post("/api/rueckblick", response_model=RueckblickResponse)
+def rueckblick(req: RueckblickRequest):
+    """The same feedback model and system prompt as the original screen, but the message
+    carries only the mood's feedback style and the transcript (no scenario, character or
+    level), and tutor_memory.save_character_note is never called: nothing is stored."""
+    if not _has_learner_message(req.messages):
+        return RueckblickResponse(tooShort=True)
+    transcript = _format_tutor_feedback_transcript(req.messages)
+    message = _call_feedback_user_message(coach.CALL_MOODS[req.mood]["feedback_style"], transcript)
+    result = _run_feedback_model(get_openai_client(), message)
+    return RueckblickResponse(
+        corrections=result.corrections,
+        oneBigWin=result.one_big_win,
+        levelEstimate=result.level_estimate,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Milestone 3: the Studio (exercise on the left, coach chat on the right)
+# ---------------------------------------------------------------------------
+
+
+class StudioMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    # The learner's text, or the coach's earlier JSON reply exactly as the server returned it.
+    content: str = Field(min_length=1, max_length=studio.STUDIO_MAX_ASSISTANT_CHARS)
+
+
+class StudioRequest(BaseModel):
+    # Empty: start a session. The browser keeps the conversation and sends it every turn.
+    messages: list[StudioMessage] = Field(default_factory=list, max_length=studio.STUDIO_MAX_MESSAGES)
+    # Set only by the "Sitzung beenden" button: this turn ends the session. The same id on a
+    # retry never saves the session twice.
+    finishId: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+
+class StudioResponse(BaseModel):
+    reply: studio.StudioReply
+    raw: str  # the reply as JSON text, which the browser sends back as the assistant turn
+    profileSaved: bool = False
+
+
+@app.post("/api/studio", response_model=StudioResponse)
+def studio_turn(req: StudioRequest):
+    if req.messages:
+        last = req.messages[-1]
+        if last.role != "user" or not last.content.strip():
+            raise HTTPException(status_code=400, detail="the last message must be the learner's")
+    if req.finishId is not None and not req.messages:
+        raise HTTPException(status_code=400, detail="nothing to finish")
+    for m in req.messages:
+        if m.role == "user" and len(m.content) > studio.STUDIO_MAX_USER_CHARS:
+            raise HTTPException(status_code=400, detail="a learner message is too long")
+    client = get_openai_client()
+    try:
+        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages], finish_id=req.finishId)
+    except studio.StudioError as exc:
+        _agent_log.warning("studio: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:  # the SDK raises many types; the browser only needs "it failed"
+        _agent_log.warning("studio: model call failed: %s", exc)
+        raise HTTPException(status_code=502, detail="the coach is not reachable right now")
+    return StudioResponse(reply=reply, raw=reply.model_dump_json(), profileSaved=saved is not None)
+
+
+@app.get("/api/studio/profile")
+def studio_profile():
+    """The saved learner model (notes and session history), or {} for a new learner."""
+    return studio.load_profile() or {}
+
+
+@app.post("/api/studio/profile/reset")
+def studio_profile_reset():
+    """Profil zurücksetzen: the next Studio session starts as a new learner. The old profile
+    stays on disk as a backup; saved phrases are not touched."""
+    return {"ok": True, "backup": studio.reset_profile()}
 
 
 if __name__ == "__main__":

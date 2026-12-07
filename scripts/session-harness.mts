@@ -15,6 +15,7 @@ const httpLog: string[] = [];
 let channel: FakeChannel;
 let micStopped = 0;
 let pcClosed = false;
+let audioPaused = false;
 
 class FakeTrack {
   kind = 'audio';
@@ -85,7 +86,7 @@ Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
 });
 (globalThis as any).document = {
-  createElement: () => ({ style: {}, remove() {}, srcObject: null, autoplay: false }),
+  createElement: () => ({ style: {}, remove() {}, pause() { audioPaused = true; }, srcObject: null, autoplay: false }),
   body: { appendChild() {} },
 };
 
@@ -185,7 +186,7 @@ channel.server({ type: 'response.done', response: { output: [] } });
 channel.server({ type: 'output_audio_buffer.stopped' });
 await farewell;
 session.dispose();
-check('ending releases the microphone and closes the call', micStopped === 1 && micTrack.readyState === 'ended' && pcClosed);
+check('ending releases the microphone and closes the call', micStopped === 1 && micTrack.readyState === 'ended' && pcClosed && audioPaused);
 check('status back to uninitialized', session.getStatus() === 'uninitialized');
 
 // 7. "Refresh": read the phrase bank back

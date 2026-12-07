@@ -1,0 +1,1177 @@
+/*
+ * Styles for the einfach reden screens. Every value comes from tokens.css.
+ * Milestone 3, direction A "Papier": typography does the work. Hairlines instead of boxes,
+ * one ink colour, terracotta only for the one main action, motion only when someone speaks.
+ */
+
+.er-app {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--page-padding);
+  background: var(--color-page);
+  color: var(--color-body);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+}
+
+.er-card {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--card-width);
+  min-height: min(640px, calc(100vh - 2 * var(--page-padding)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--card-padding);
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-card);
+}
+
+/* Reading screens use the full height of the window and a wider column. */
+.er-card--wide {
+  max-width: var(--card-width-wide);
+}
+
+.er-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.er-title,
+.er-wordmark {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: var(--weight-regular);
+  color: var(--color-ink);
+  line-height: var(--leading-tight);
+}
+
+.er-title {
+  font-size: var(--text-title);
+}
+
+.er-wordmark {
+  font-size: var(--text-display);
+}
+
+.er-lead {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  color: var(--color-ink);
+  line-height: 1.3;
+}
+
+.er-label {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.er-muted {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.er-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-4);
+}
+
+.er-grow {
+  flex: 1;
+}
+
+.er-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- Buttons */
+
+.er-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-6);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.er-button:focus-visible,
+.er-round:focus-visible,
+.er-segment input:focus-visible + span,
+.er-link:focus-visible,
+.er-wheel:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.er-button--primary {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.er-button--primary:hover {
+  background: var(--color-accent-active);
+}
+
+.er-button--primary:disabled {
+  background: var(--color-accent-disabled);
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.er-button--secondary {
+  background: transparent;
+  border-color: var(--color-ink);
+  color: var(--color-ink);
+}
+
+.er-button--secondary:hover {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.er-button--wide {
+  min-width: 240px;
+  min-height: 56px;
+}
+
+.er-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-accent);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.er-link:disabled {
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.er-link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.er-back {
+  color: var(--color-muted);
+}
+
+/* ---------------------------------------------------------------- Home */
+
+.er-home__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: center;
+}
+
+.er-home__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* The two ways to practise: big tiles with a name and one line on what happens there. */
+.er-home__choices {
+  gap: var(--space-5);
+}
+
+.er-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  width: 240px;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--color-ink);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.er-choice:hover {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.er-choice--primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.er-choice--primary:hover {
+  border-color: var(--color-accent-active);
+  background: var(--color-accent-active);
+  color: var(--color-on-accent);
+}
+
+.er-choice:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.er-choice__title {
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  line-height: var(--leading-tight);
+}
+
+.er-choice__sub {
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  opacity: 0.8;
+}
+
+@media (max-width: 560px) {
+  .er-home__choices {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .er-choice {
+    width: 100%;
+  }
+}
+
+/* ---------------------------------------------------------------- Topic wheel */
+
+.er-sentence {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.er-wheel {
+  position: relative;
+  width: clamp(180px, 14vw, 240px);
+  height: 168px;
+  border-radius: var(--radius-sm);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  /* Fade the neighbours toward the edges, like a drum. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28%, #000 72%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28%, #000 72%, transparent 100%);
+}
+
+.er-wheel:active {
+  cursor: grabbing;
+}
+
+.er-wheel:focus-visible {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+.er-wheel__item {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 48px;
+  margin-top: -24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  color: var(--color-muted);
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  transition: transform var(--duration-base) var(--ease), opacity var(--duration-base) var(--ease),
+    color var(--duration-base) var(--ease);
+}
+
+/* The chosen topic sits between two terracotta hairlines, in italic. */
+.er-wheel__item[aria-selected='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-style: italic;
+}
+
+/* ---------------------------------------------------------------- Chat */
+
+.er-chat {
+  height: calc(100vh - 2 * var(--page-padding));
+  min-height: 520px;
+}
+
+.er-messages {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+
+/* One line of the conversation: a small "Coach" / "Du" label, then the text. */
+.er-line {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  column-gap: var(--space-4);
+  align-items: baseline;
+}
+
+.er-line__who {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.er-line--coach .er-line__who {
+  color: var(--color-accent);
+}
+
+.er-msg {
+  max-width: 62ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.er-msg--coach {
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.4;
+  color: var(--color-ink);
+}
+
+/* My lines use the same serif as the coach, a shade lighter, so the page reads as one text. */
+.er-msg--me {
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.4;
+  color: var(--color-muted);
+}
+
+.er-msg__retry {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-danger);
+  font-size: var(--text-caption);
+}
+
+.er-typing {
+  display: inline-flex;
+  gap: 6px;
+  padding: var(--space-3) 0;
+}
+
+.er-typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-muted);
+  animation: er-typing 1.2s infinite ease-in-out;
+}
+
+.er-typing span:nth-child(2) { animation-delay: 0.15s; }
+.er-typing span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes er-typing {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-3px); }
+}
+
+/* The composer is a ruled line, like writing in a notebook. */
+.er-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-ink);
+  transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
+}
+
+.er-composer:focus-within {
+  border-bottom-color: var(--color-accent);
+  box-shadow: 0 1px 0 var(--color-accent);
+}
+
+.er-composer__input {
+  flex: 1;
+  min-height: var(--control-height);
+  max-height: 180px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.35;
+  resize: none;
+}
+
+.er-composer__input:focus {
+  outline: none;
+}
+
+.er-composer__input::placeholder {
+  color: var(--color-muted);
+}
+
+.er-error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-error-bg);
+  color: var(--color-ink);
+  font-size: var(--text-small);
+}
+
+/* ---------------------------------------------------------------- Stimme: start */
+
+.er-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.er-field legend {
+  padding: 0;
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+/* A pill track with one inked choice. */
+.er-segments {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-pill);
+}
+
+.er-segment {
+  position: relative;
+  flex: 1;
+}
+
+.er-segment input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.er-segment span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--color-body);
+  font-size: var(--text-small);
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.er-segment input:checked + span {
+  background: var(--color-ink);
+  color: var(--color-surface);
+  font-weight: var(--weight-medium);
+}
+
+.er-segment input:hover:not(:checked) + span {
+  background: var(--color-surface-soft);
+}
+
+.er-segment__hint {
+  min-height: 1.5em;
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- Orb + ripple */
+
+.er-orb {
+  position: relative;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Ripples are thin terracotta circles, drawn like ink rings on paper. */
+.er-orb__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--color-accent);
+  background: transparent;
+  will-change: transform, opacity;
+}
+
+.er-orb__core {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 50%;
+  background: var(--color-orb);
+  color: var(--color-accent);
+  /* A fine ink circle around the orb, with a little paper between. */
+  box-shadow: 0 0 0 12px var(--color-surface), 0 0 0 13px var(--color-ink);
+}
+
+.er-orb__bar {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  transition: height 80ms linear;
+}
+
+.er-orb__face {
+  font-family: var(--font-serif);
+  font-size: 40px;
+  color: var(--color-accent);
+}
+
+/* ---------------------------------------------------------------- Stimme: call */
+
+.er-call__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.er-timer {
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
+.er-timer--over {
+  color: var(--color-danger);
+}
+
+.er-status {
+  min-height: 1.3em;
+  font-style: italic;
+}
+
+.er-controls {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-7);
+}
+
+.er-control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  letter-spacing: 0.04em;
+  color: var(--color-ink);
+}
+
+.er-round {
+  width: var(--call-button-size);
+  height: var(--call-button-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-ink);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.er-round svg {
+  width: 24px;
+  height: 24px;
+}
+
+.er-round:hover {
+  background: var(--color-surface-soft);
+}
+
+.er-round:disabled {
+  border-color: var(--color-hairline);
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.er-round[aria-pressed='true'] {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.er-round--danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-on-accent);
+}
+
+.er-round--danger:hover {
+  background: var(--color-danger-active);
+}
+
+/* Captions: no box, just a ruled block of serif lines. */
+.er-captions {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-hairline);
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.4;
+  color: var(--color-ink);
+}
+
+.er-caption__who {
+  display: inline-block;
+  min-width: 56px;
+  margin-right: var(--space-3);
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  vertical-align: 0.2em;
+}
+
+.er-caption--live {
+  color: var(--color-muted);
+}
+
+/* ---------------------------------------------------------------- Rückblick */
+
+.er-corrections {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.er-corrections > li {
+  padding: var(--space-5) 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.er-corrections > li:first-child {
+  padding-top: 0;
+}
+
+.er-corrections > li:last-child {
+  border-bottom: 0;
+}
+
+.er-correction {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  column-gap: var(--space-5);
+  row-gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-message);
+  line-height: 1.35;
+  color: var(--color-ink);
+}
+
+.er-correction dt {
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.er-correction dd {
+  margin: 0;
+}
+
+.er-correction__better {
+  color: var(--color-accent);
+  font-style: italic;
+}
+
+.er-correction__why {
+  grid-column: 2;
+  max-width: 60ch;
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.55;
+  color: var(--color-muted);
+}
+
+.er-transcript {
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--color-hairline);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.er-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* Rückblick | Transkript: the title itself is the switch. The open view is ink, the other muted. */
+.er-tabs {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-5);
+}
+
+.er-tab {
+  position: relative;
+  padding: 0 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+  font-family: var(--font-serif);
+  font-size: var(--text-title);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.er-tab:hover {
+  color: var(--color-body);
+}
+
+.er-tab[aria-selected='true'] {
+  color: var(--color-ink);
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+
+.er-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.er-transcript-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Bottom bar: quiet tools on the left, the way forward on the right. */
+.er-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.er-footer__tools,
+.er-footer__go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.er-footer__tools .er-link {
+  color: var(--color-body);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .er-typing span,
+  .er-wheel__item,
+  .er-orb__bar {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .er-controls {
+    gap: var(--space-5);
+  }
+
+  .er-line,
+  .er-correction {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .er-correction__why,
+  .er-msg__retry {
+    grid-column: 1;
+  }
+
+}
+
+/* Room for the ripple (it grows to about 1.9× the orb) so it never covers the status line. */
+.er-call .er-orb {
+  margin: var(--space-7) 0 var(--space-6);
+}
+
+/* ---------------------------------------------------------------- Profil (#/profil) */
+
+.er-profil {
+  gap: var(--space-7);
+}
+
+.pf-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pf-section > .er-label {
+  margin: 0;
+}
+
+.pf-next .er-lead {
+  max-width: 40ch;
+}
+
+.pf-due {
+  margin: 0;
+  color: var(--color-accent);
+  font-weight: var(--weight-medium);
+}
+
+.pf-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.pf-stats strong {
+  margin-right: 4px;
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-lead);
+  font-weight: var(--weight-regular);
+}
+
+.pf-skills,
+.pf-sessions,
+.pf-results,
+.pf-phrases {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-skills,
+.pf-phrases {
+  border-top: 1px solid var(--color-hairline);
+}
+
+.pf-skill,
+.pf-phrase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.pf-skill__label,
+.pf-phrase__text {
+  font-family: var(--font-serif);
+  font-size: calc(var(--text-body) * 1.15);
+  color: var(--color-ink);
+}
+
+.pf-skill__evidence {
+  grid-column: 1 / -1;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.pf-status {
+  align-self: center;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  color: #fff;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.pf-status--unknown { background: var(--st-slate); }
+.pf-status--developing { background: var(--st-amber); }
+.pf-status--independent { background: var(--st-green); }
+.pf-status--retained { background: var(--st-blue); }
+
+.pf-notes {
+  color: var(--color-body);
+  font-size: var(--text-small);
+}
+
+.pf-notes summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.pf-notes ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  line-height: 1.45;
+}
+
+.pf-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.pf-session {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-soft);
+}
+
+.pf-session__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.pf-session__title {
+  font-family: var(--font-serif);
+  font-size: calc(var(--text-body) * 1.15);
+  color: var(--color-ink);
+}
+
+.pf-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pf-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(60px, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+  color: var(--color-body);
+}
+
+.pf-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-hairline);
+  overflow: hidden;
+}
+
+.pf-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-ink);
+}
+
+.pf-result__count {
+  min-width: 3.5em;
+  text-align: right;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-phrase .er-muted {
+  grid-column: 1;
+  font-size: var(--text-small);
+}
+
+.pf-phrase__date {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.pf-reset {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.pf-reset__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+}
+
+.pf-reset__confirm p {
+  margin: 0;
+  color: var(--color-body);
+}
+
+.pf-reset__actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* ---------------------------------------------------------------- Stimme start: one button, settings tucked away */
+
+.er-stimme__summary {
+  margin: 0;
+}
+
+.er-stimme__settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-hairline);
+  animation: st-rise 240ms var(--ease) both;
+}
+
+/* A phrase the coach just saved, shown for a few seconds under the status line. */
+.er-saved-toast {
+  min-height: 1.6em;
+  margin: 0;
+  color: var(--st-green);
+  font-size: var(--text-small);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.er-saved-toast--on {
+  opacity: 1;
+}
+
+/* Rückblick: phrases saved in this call. */
+.er-saved {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.er-saved h2 {
+  margin: 0;
+}
+
+.er-saved ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.er-saved li {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-serif);
+  font-size: calc(var(--text-body) * 1.15);
+  color: var(--color-ink);
+}
+
+.er-saved li .er-muted {
+  font-family: var(--font-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .er-stimme__settings {
+    animation: none;
+  }
+}

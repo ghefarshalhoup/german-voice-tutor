@@ -83,8 +83,17 @@ def settings() -> dict[str, str]:
     }
 
 
-def build_session(instructions: str, *, model: str, voice: str, transcribe_model: str) -> dict[str, Any]:
-    """The session config sent with the client-secret request (and so fixed for the call)."""
+def build_session(
+    instructions: str,
+    *,
+    model: str,
+    voice: str,
+    transcribe_model: str,
+    turn_detection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The session config sent with the client-secret request (and so fixed for the call).
+    turn_detection defaults to server_vad (the original screen); a mood call passes
+    semantic_vad with low eagerness."""
     return {
         "type": "realtime",
         "model": model,
@@ -93,8 +102,8 @@ def build_session(instructions: str, *, model: str, voice: str, transcribe_model
             "input": {
                 # Captions of the learner's speech; the model itself listens to the audio.
                 "transcription": {"model": transcribe_model, "language": "de"},
-                # Server-side voice activity detection: the learner can interrupt the reply.
-                "turn_detection": {"type": "server_vad"},
+                # Server-side turn detection: the learner can interrupt the reply.
+                "turn_detection": turn_detection or {"type": "server_vad"},
             },
             "output": {"voice": voice},
         },

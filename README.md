@@ -102,8 +102,115 @@ npm run dev                                          # web app on http://localho
 backend/.venv/Scripts/python backend/server.py       # API on http://127.0.0.1:8787
 ```
 
-Open http://localhost:5173, allow the microphone, and press **Sprich mit mir**.
-Saved phrases: http://localhost:5173/voice/phrases
+Open http://localhost:5173. The start page offers **Studio** and **Stimme**, with **Profil** in
+the corner (Milestone 4, below).
+The original single-screen tutor is still at http://localhost:5173/#/alt (press
+**Sprich mit mir**). Saved phrases: http://localhost:5173/voice/phrases
+
+## Milestone 2: Chat and Stimme
+
+New screens live next to the original component (`src/app/`), styled only from
+`src/styles/tokens.css` (Figma "DeutschOS" for identity; `DESIGN.md` for spacing, type
+scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/milestone-2-plan.md).
+
+| Route | Screen |
+|---|---|
+| `#/` | Home: Studio or Stimme, and Profil in the corner |
+| `#/studio` | the Studio: worksheet and coach (see below) |
+| `#/profil` | what the app saved: next step and review date, skills, Studio sessions, phrases saved in calls, Profil zurücksetzen |
+| `#/chat` | not on Home any more: „Ich möchte heute [Artikel / Satzbau / Wortschatz] üben?", then a text chat with a German coach |
+| `#/stimme` | „Gespräch starten“ (mood, length and voice behind „Einstellungen“, remembered), the call (Coach spricht / Du sprichst, Stumm, Untertitel, Auflegen, a note when a phrase is saved), then the Rückblick with the phrases saved in the call |
+| `#/alt` | not on Home any more: the original screen |
+
+- **Chat** (`POST /api/chat`): the browser keeps the history and sends it each turn; the
+  server keeps nothing. Allowed topics only, 1000 characters per message, last 20 turns.
+  Model: `CHAT_MODEL` (default `gpt-6-luna`) through the Responses API.
+- **Stimme**: the browser sends only `mood`, `length` and `voiceGender` to
+  `POST /voice/realtime/session`; the server builds the instructions and the wrap-up note from
+  fixed text in `backend/coach.py` (`call_prompt`): language and accent, the mood's style and
+  corrections, the length, the timing note, and the save_phrase tool. No character, scenario,
+  level, memory or scripted first line: the model greets on its own. `weiblich` speaks with
+  the voice `marin`, `maennlich` with `cedar` (the voice is fixed for the whole call). Turn
+  detection is `semantic_vad` with eagerness `low`, so a thinking pause is not taken as the
+  end of a turn; the original screen keeps `server_vad`.
+  The app keeps time: about one minute before the end it sends the wrap-up note as a hidden
+  system message; two minutes after the limit it hangs up and opens the Rückblick.
+- **Rückblick** (`POST /api/rueckblick`): the same feedback function and prompt as
+  `/agent/tutor/feedback`, but the message carries only the mood's feedback style and the
+  transcript (no scenario, character or level), and there is no character-memory write. Nothing about the call is
+  stored on the server; the transcript can be downloaded as a text file in the browser.
+  The corrections are suggestions: input transcription can smooth over the learner's
+  mistakes, so the report can miss some.
+- **Dev-only audio log** (for "false turns"): in `npm run dev` every speech start/stop,
+  response start/done/cancel and tutor-audio start/stop is logged to the browser console
+  with a timestamp and whether the tutor was speaking. All entries of the current call are in
+  `window.__erAudioLog` (`console.table(window.__erAudioLog)`). Off in production builds;
+  set `VITE_AUDIO_LOG=0` to turn it off in dev.
+
+## Milestone 3 and 4: Studio
+
+`#/studio` has two panels: the worksheet (Übung) on the left and the conversation with the
+coach on the right. The coach follows the Adaptive Learning Studio skill
+(`backend/studio_skill.md`) plus a short app contract in `backend/studio.py`:
+
+1. It talks first: what was practised last time, a review if one is due, and two or three
+   options for today.
+2. Learner and coach agree on the scope, the style (choice or gaps; free text for production)
+   and the set size (items per Übung). The coach then puts the first Übung on the left.
+3. **Abgeben** sends the answers (with item ids and the minutes used so far). The coach grades
+   them: every item on the worksheet gets ✓, ✗ or ◐ and the right answer; the chat gets a short
+   score and one line on what comes next. The next Übung is already chosen from that result;
+   **Weiter** opens it.
+4. A session is as many Übungen as the learner wants. Only **Sitzung beenden** ends it, with
+   the Rückblick (score, trend, progress) and a rewritten learner profile.
+
+- `POST /api/studio` takes the whole conversation (empty to start) and returns one reply:
+  `{ chat: blocks[], exercise | null, results | null, session_done, profile | null }`,
+  enforced with Structured Outputs and validated again on the server. Model: `STUDIO_MODEL`
+  (default `gpt-6.2-sol`).
+- Guards in code (`apply_guards`): charts with fewer than two points are dropped, scores are
+  kept between 0 and the total, and a profile is only saved at the end of a session.
+- Only the **Sitzung beenden** button ends a session. It sends a separate `finishId` with the
+  request; text typed in the chat never ends a session, even if it starts with
+  `SITZUNG BEENDEN`. The server ignores a finish the coach sends at any other time. A finish
+  without a profile is an error the browser can retry; „Profil gespeichert“ appears only when
+  the server confirms the write.
+- A retry sends the same `finishId` again, and the server saves each finish id only once, so
+  a reply lost on the way back never counts the session twice.
+- A reload while the coach is still grading (or after a failed request) brings the retry back:
+  „Erneut senden“ on the worksheet, „Erneut versuchen“ in the chat.
+- The conversation is the session model. It lives in the browser (localStorage, so a reload
+  resumes the session).
+- The learner model is one JSON file on this machine, `backend/data/studio_profile.json`
+  (`STUDIO_PROFILE_PATH` to move it): the coach's notes, each skill with its status and
+  evidence, the next step and review date, the Übung counter and the scores of every session
+  for the trend charts. `GET /api/studio/profile` returns it; `POST /api/studio/profile/reset`
+  starts over and keeps the old file next to it as `studio_profile.backup-<time>.json`.
+- Earlier rounds stay reachable with ← / →, the dots, or a swipe, with their answers and
+  corrections. The rounds are derived from the conversation (`src/app/studio/pages.ts`);
+  nothing extra is stored.
+- Below 900 px the two panels stack.
+- The coach grades, not the server, so a grade can occasionally be wrong, as in a plain
+  ChatGPT conversation.
+
+## Milestone 4: one finished app
+
+One app with two ways to practise and one place to see what was saved:
+
+- **Home** (`#/`): Studio („Mit dem Coach üben“), Stimme („Deutsch sprechen“), Profil in the
+  top-right corner. Chat and the original screen are off Home; `#/chat` and `#/alt` still work.
+- **Studio** (`#/studio`): see above. Corrections appear on the worksheet, a session runs as
+  many Übungen as you like, and only Sitzung beenden ends it.
+- **Stimme** (`#/stimme`): one „Gespräch starten“ button; mood, length and voice behind
+  „Einstellungen“ (remembered). During the call: one indicator (Coach spricht / Du sprichst),
+  Stumm, Untertitel, Auflegen, and a short note when the coach saves a phrase. The Rückblick
+  lists the phrases saved in the call.
+- **Profil** (`#/profil`): the next step and review date, each skill with its status, every
+  Studio session with its scores, and the phrases saved in calls. „Profil zurücksetzen“ starts
+  the Studio over and keeps the old file as a backup.
+
+Milestone 4 is done when you can finish a Studio session, make a call and save a phrase, then
+reload and find both in Profil.
 
 ## Tests
 
@@ -112,29 +219,39 @@ cd backend
 .venv/Scripts/python -m unittest discover -s tests -t .
 ```
 
-50 tests cover the tutor configuration and prompt building, the Realtime session request
+The tests cover the tutor configuration and prompt building, the Realtime session request
 (prompt, voice, tool, errors), the phrase bank (retries with the same call id, concurrent
 retries, the same phrase from a new call), request validation, feedback parsing, the memory
-notes, and the Piper adapter.
+notes, the Piper adapter, and the Studio (the strict reply schema, per-item results, the
+guards against one-point charts and impossible scores, saving and resetting the profile).
 
 `scripts/session-harness.mts` drives the real `tutorSession.ts` with a fake WebRTC peer and a
 fake OpenAI, against the running API: greeting, a turn, an interruption, a `save_phrase` call
 delivered twice, hang-up and microphone release, readback.
+`scripts/m2-call-harness.mts` checks the Milestone 2 call mechanics the same way, without a
+backend: mood + length + voice as the only settings, the unscripted greeting, mute, the hidden wrap-up note, an interruption,
+and that hang-up stops every track.
 
 ```bash
 npx tsx scripts/session-harness.mts      # with the API running on port 8787
+npx tsx scripts/m2-call-harness.mts      # no API needed
 ```
-
- and error handling, the memory notes, and the Piper adapter.
 
 ## Project layout
 
 ```
 src/
-  components/GermanTutorScreen.tsx  the whole UI: setup, live conversation, feedback, prompt console
+  app/screens/                      Home, Stimme (start, call, Rückblick), Profil, Chat (hash routes)
+  app/studio/                       the Studio: screen, worksheet, chat blocks, rounds
+  styles/tokens.css                 design tokens; app.css and studio.css use only these
+  voice/audioDebug.ts               dev-only turn-taking log
+  components/GermanTutorScreen.tsx  the original UI (#/alt): setup, live conversation, feedback, prompt console
   voice/tutorSession.ts             Realtime WebRTC call, transcript, tools, farewell
 backend/
-  server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback
+  server.py        FastAPI: config, prompt preview, Realtime session, tools, feedback, chat, Rückblick
+  coach.py         Milestone 2: chat coach prompt, call moods and lengths
+  studio.py        Studio coach contract, reply schema, guards, learner profile and reset
+  studio_skill.md  the Adaptive Learning Studio skill the coach follows
   realtime.py      Realtime session config and the client-secret request
   phrase_bank.py   SQLite phrase bank, idempotent per tool call
   voice_agent.py   (v1) LiveKit Agents worker: STT -> LLM -> TTS

@@ -8,6 +8,6 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { '/voice/': backend, '/agent/': backend },
+    proxy: { '/voice/': backend, '/agent/': backend, '/api/': backend },
   },
 });
