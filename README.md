@@ -133,6 +133,11 @@ scale, radii and focus rings). The plan is in [docs/milestone-2-plan.md](docs/mi
   the voice `marin`, `maennlich` with `cedar` (the voice is fixed for the whole call). Turn
   detection is `semantic_vad` with eagerness `low`, so a thinking pause is not taken as the
   end of a turn; the original screen keeps `server_vad`.
+  Interrupting is deliberate (barge-in): the server no longer cuts the coach off at any sound
+  (`interrupt_response: false`). While the coach talks, the browser listens to the microphone
+  and stops the coach only after about half a second of voice, so a „mhm“, a cough or the
+  coach's own echo does not interrupt. OpenAI's noise filter (`far_field` by default,
+  `REALTIME_NOISE_REDUCTION`) cleans the audio before turn detection, for every call.
   The app keeps time: about one minute before the end it sends the wrap-up note as a hidden
   system message; two minutes after the limit it hangs up and opens the Rückblick.
 - **Rückblick** (`POST /api/rueckblick`): the same feedback function and prompt as
@@ -227,14 +232,18 @@ guards against one-point charts and impossible scores, saving and resetting the 
 
 `scripts/session-harness.mts` drives the real `tutorSession.ts` with a fake WebRTC peer and a
 fake OpenAI, against the running API: greeting, a turn, an interruption, a `save_phrase` call
-delivered twice, hang-up and microphone release, readback.
+delivered twice, hang-up and microphone release, readback. It writes a real phrase, so point
+`BACKEND` at an API whose `TUTOR_DB_PATH` is a scratch file, not your own phrase bank.
 `scripts/m2-call-harness.mts` checks the Milestone 2 call mechanics the same way, without a
 backend: mood + length + voice as the only settings, the unscripted greeting, mute, the hidden wrap-up note, an interruption,
 and that hang-up stops every track.
+`scripts/barge-in-harness.mts` checks the barge-in, without a backend: a short sound does not
+stop the coach, talking on does (cancel, clear, truncate), muted never does.
 
 ```bash
-npx tsx scripts/session-harness.mts      # with the API running on port 8787
+BACKEND=http://127.0.0.1:8797 npx tsx scripts/session-harness.mts   # API with a scratch TUTOR_DB_PATH
 npx tsx scripts/m2-call-harness.mts      # no API needed
+npx tsx scripts/barge-in-harness.mts     # no API needed
 ```
 
 ## Project layout

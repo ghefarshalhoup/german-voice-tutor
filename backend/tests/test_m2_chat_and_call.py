@@ -185,14 +185,20 @@ class MoodLengthSessionTest(unittest.TestCase):
 
     def test_mood_call_waits_for_pauses_with_semantic_vad(self) -> None:
         _, session = self.session_for("streng", 15)
+        # A sound from the learner does not cut the coach off by itself: the browser decides.
         self.assertEqual(
-            session["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "low"}
+            session["audio"]["input"]["turn_detection"],
+            {"type": "semantic_vad", "eagerness": "low", "interrupt_response": False},
         )
         self.assertEqual(
             session["audio"]["input"]["transcription"],
             {"model": realtime.settings()["transcribeModel"], "language": "de"},
         )
-        self.assertNotIn("noise_reduction", session["audio"]["input"])
+
+    def test_mood_call_filters_noise_before_turn_detection(self) -> None:
+        with patch.dict(os.environ, {"REALTIME_NOISE_REDUCTION": ""}):
+            _, session = self.session_for("locker", 5)
+        self.assertEqual(session["audio"]["input"]["noise_reduction"], {"type": "far_field"})
 
     def test_invalid_mood_or_length_and_prompt_text_are_rejected(self) -> None:
         for body, status in (

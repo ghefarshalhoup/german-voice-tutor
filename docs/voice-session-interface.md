@@ -20,7 +20,8 @@ const session = new TutorSession(audioCtx, listeners, {
 });
 
 // Milestone 2 call: only enums; the server builds the prompt and wrap-up note, picks the voice
-// (weiblich → marin, maennlich → cedar) and uses semantic_vad (eagerness low). No opener:
+// (weiblich → marin, maennlich → cedar) and uses semantic_vad (eagerness low, interrupt_response
+// false: the session stops the partner only when the learner keeps talking, see barge-in). No opener:
 // the first response.create has no instructions and the model greets on its own.
 const call = new TutorSession(audioCtx, {}, { mood: 'geduldig', length: 10, voiceGender: 'weiblich' });
 
@@ -98,7 +99,7 @@ Also: `session.subscribeMessages(fn)` (transcript only), `session.getMessages()`
 | `loading` | getting the client secret, opening the mic, connecting |
 | `ready` | connected, nobody speaking |
 | `speaking` | the partner's voice is playing |
-| `listening` | the learner is speaking (this also interrupts the partner) |
+| `listening` | the learner is speaking; while the partner talks, only once the learner has taken the floor (barge-in) |
 | `thinking` | the learner stopped; the partner is preparing a reply |
 | `error` | the call could not start or the connection failed; `detail` says why |
 

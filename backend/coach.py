@@ -117,7 +117,10 @@ DEFAULT_CALL_VOICE = "weiblich"
 
 # Semantic turn detection with low eagerness: the model waits until the learner seems
 # finished, so a thinking pause does not count as the end of a turn.
-CALL_TURN_DETECTION: dict[str, str] = {"type": "semantic_vad", "eagerness": "low"}
+# interrupt_response False: a sound from the learner no longer cuts the coach off on its own.
+# The browser stops the coach only when the learner keeps talking (tutorSession.ts, barge-in),
+# so a "mhm", a cough or the coach's own echo does not interrupt.
+CALL_TURN_DETECTION: dict[str, Any] = {"type": "semantic_vad", "eagerness": "low", "interrupt_response": False}
 
 CALL_MOODS: dict[str, dict[str, str]] = {
     "locker": {

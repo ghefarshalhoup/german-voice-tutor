@@ -957,6 +957,7 @@ def realtime_session(req: VoiceTokenRequest):
         voice=voice,
         transcribe_model=cfg["transcribeModel"],
         turn_detection=turn_detection,
+        noise_reduction=cfg["noiseReduction"],
     )
     try:
         secret = realtime.create_client_secret(session)
