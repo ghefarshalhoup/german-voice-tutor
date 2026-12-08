@@ -186,12 +186,17 @@ class MoodLengthSessionTest(unittest.TestCase):
             self.assertIn(line, session["instructions"])
 
     def test_mood_call_waits_for_pauses_with_semantic_vad(self) -> None:
-        _, session = self.session_for("streng", 15)
+        with patch.dict(os.environ, {"REALTIME_EAGERNESS": ""}):
+            _, session = self.session_for("streng", 15)
         # A sound from the learner does not cut the coach off by itself: the browser decides.
         self.assertEqual(
             session["audio"]["input"]["turn_detection"],
-            {"type": "semantic_vad", "eagerness": "low", "interrupt_response": False},
+            {"type": "semantic_vad", "eagerness": "medium", "interrupt_response": False},
         )
+        for value, expected in (("high", "high"), ("LOW", "low"), ("auto", "auto"), ("fast", "medium")):
+            with patch.dict(os.environ, {"REALTIME_EAGERNESS": value}):
+                _, session = self.session_for("streng", 15)
+            self.assertEqual(session["audio"]["input"]["turn_detection"]["eagerness"], expected)
         self.assertEqual(
             session["audio"]["input"]["transcription"],
             {"model": realtime.settings()["transcribeModel"], "language": "de"},

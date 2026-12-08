@@ -138,12 +138,23 @@ CALL_ACCENT = (
 CALL_VOICES: dict[str, str] = {"weiblich": "marin", "maennlich": "cedar"}
 DEFAULT_CALL_VOICE = "weiblich"
 
-# Semantic turn detection with low eagerness: the model waits until the learner seems
-# finished, so a thinking pause does not count as the end of a turn.
+# Semantic turn detection: the model judges from the words and the voice whether the learner
+# has finished. Eagerness sets how long it waits: low up to ~8 s (felt slow, no flow), medium
+# ~4 s, high ~2 s, auto = medium. Set it with REALTIME_EAGERNESS in .env.local; default medium.
 # interrupt_response False: a sound from the learner no longer cuts the coach off on its own.
 # The browser stops the coach only when the learner keeps talking (tutorSession.ts, barge-in),
 # so a "mhm", a cough or the coach's own echo does not interrupt.
-CALL_TURN_DETECTION: dict[str, Any] = {"type": "semantic_vad", "eagerness": "low", "interrupt_response": False}
+CALL_EAGERNESS = ("low", "medium", "high", "auto")
+DEFAULT_CALL_EAGERNESS = "medium"
+
+
+def call_eagerness() -> str:
+    value = (os.environ.get("REALTIME_EAGERNESS") or "").strip().lower()
+    return value if value in CALL_EAGERNESS else DEFAULT_CALL_EAGERNESS
+
+
+def call_turn_detection() -> dict[str, Any]:
+    return {"type": "semantic_vad", "eagerness": call_eagerness(), "interrupt_response": False}
 
 CALL_MOODS: dict[str, dict[str, str]] = {
     "locker": {

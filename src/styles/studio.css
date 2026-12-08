@@ -919,10 +919,18 @@
   animation: st-rise 240ms var(--ease) both;
 }
 
+/* The coach speaks in a bubble like the learner's, on the left and lightly tinted. */
+.st-msg--coach {
+  padding-right: 28px;
+}
+
 .st-msg__body {
   min-width: 0;
-  flex: 1;
-  padding-top: 3px;
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--color-surface-soft);
+  box-shadow: 0 0 0 1px var(--color-hairline);
 }
 
 .st-msg__content {
@@ -937,11 +945,10 @@
   line-height: 1.55;
 }
 
-/* The message that belongs to the page on the sheet gets a thin accent line. */
+/* The message that belongs to the page on the sheet: a slightly stronger tint and an accent edge. */
 .st-msg--active .st-msg__body {
-  margin-left: -2px;
-  padding-left: 10px;
-  box-shadow: -2px 0 0 var(--color-accent);
+  background: var(--color-accent-soft);
+  box-shadow: 0 0 0 1px var(--color-hairline);
 }
 
 .st-msg__links {
@@ -1568,4 +1575,58 @@
   margin: 0;
   font-size: 14px;
   color: var(--color-body);
+}
+
+/* ---------------------------------------------------------------- Divider between worksheet and coach */
+
+.st-studio--split {
+  grid-template-columns: minmax(0, 1fr) 20px var(--st-rail-width, 380px);
+  column-gap: 2px;
+}
+
+.st-split {
+  position: sticky;
+  top: calc(var(--appbar-height) + var(--page-padding));
+  align-self: start;
+  height: calc(100vh - var(--appbar-height) - 2 * var(--page-padding));
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: 6px;
+}
+
+.st-split__grip {
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--color-hairline-strong);
+  transition: background 120ms, height 120ms;
+}
+
+.st-split:hover .st-split__grip,
+.st-split:focus-visible .st-split__grip,
+body.st-resizing .st-split__grip {
+  height: 72px;
+  background: var(--color-accent);
+}
+
+.st-split:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+body.st-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+@media (max-width: 1080px) {
+  .st-studio.st-studio--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .st-split {
+    display: none;
+  }
 }

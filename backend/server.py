@@ -946,7 +946,7 @@ def realtime_session(req: VoiceTokenRequest):
         assert req.mood is not None and req.length is not None
         prompt = coach.call_prompt(req.mood, req.length, _validated_target(req.target))
         voice = coach.call_voice(req.voiceGender)
-        turn_detection: Optional[dict[str, Any]] = dict(coach.CALL_TURN_DETECTION)
+        turn_detection: Optional[dict[str, Any]] = coach.call_turn_detection()
         opener = ""
     else:
         s = _validated_session(req)

@@ -23,7 +23,7 @@
  * then does the worksheet appear.
  */
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
 import { fetchLearning, findSubskill, sendStudio, type FeedbackLanguage } from '../api';
 import { navigate } from '../router';
 import { Button } from '../ui';
@@ -34,6 +34,12 @@ import type { Answers, Block, Plan, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
 const LANGUAGE_KEY = 'er-studio-feedback-language';
+const RAIL_WIDTH_KEY = 'er-studio-rail-width';
+const RAIL_DEFAULT = 380;
+const RAIL_MIN = 300;
+const RAIL_MAX = 720;
+const SHEET_MIN = 420;
+const SPLIT_STEP = 24;
 const MAX_MESSAGE_CHARS = 2000;
 const FINISH_MESSAGE = 'Ich möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.';
 const SWIPE_PX = 60;
@@ -62,6 +68,15 @@ function loadSaved(): Saved | null {
   }
 }
 
+function loadRailWidth(): number {
+  try {
+    const n = Number(window.localStorage.getItem(RAIL_WIDTH_KEY));
+    return n >= RAIL_MIN && n <= RAIL_MAX ? n : RAIL_DEFAULT;
+  } catch {
+    return RAIL_DEFAULT;
+  }
+}
+
 function loadLanguage(): FeedbackLanguage {
   try {
     return window.localStorage.getItem(LANGUAGE_KEY) === 'de' ? 'de' : 'en';
@@ -87,6 +102,8 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
   const [startedAt, setStartedAt] = useState<number>(saved?.startedAt ?? Date.now());
   const [language, setLanguage] = useState<FeedbackLanguage>(loadLanguage);
+  const [railWidth, setRailWidth] = useState<number>(loadRailWidth);
+  const studioRef = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   // A conversation that ends with the learner's turn was never answered (the request failed, or
   // the page was reloaded while waiting): offer the retry again instead of a stuck worksheet.
@@ -181,6 +198,55 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [turns, pending]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RAIL_WIDTH_KEY, String(railWidth));
+    } catch {
+      // ignore
+    }
+  }, [railWidth]);
+
+  /** The coach's width, kept so the worksheet never gets narrower than SHEET_MIN. */
+  const clampRail = (width: number) => {
+    const total = studioRef.current?.getBoundingClientRect().width ?? 0;
+    const max = total > 0 ? Math.min(RAIL_MAX, total - SHEET_MIN - 24) : RAIL_MAX;
+    return Math.round(Math.max(RAIL_MIN, Math.min(Math.max(RAIL_MIN, max), width)));
+  };
+
+  const dragFrom = useRef<{ x: number; width: number } | null>(null);
+  const splitHandlers = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragFrom.current = { x: e.clientX, width: railWidth };
+      document.body.classList.add('st-resizing');
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      const from = dragFrom.current;
+      if (from) setRailWidth(clampRail(from.width + (from.x - e.clientX)));
+    },
+    onPointerUp: () => {
+      dragFrom.current = null;
+      document.body.classList.remove('st-resizing');
+    },
+    onPointerCancel: () => {
+      dragFrom.current = null;
+      document.body.classList.remove('st-resizing');
+    },
+    onDoubleClick: () => setRailWidth(clampRail(RAIL_DEFAULT)),
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      // The divider moves with the arrow: left makes the coach wider, right the worksheet.
+      if (e.key === 'ArrowLeft') setRailWidth((w) => clampRail(w + SPLIT_STEP));
+      else if (e.key === 'ArrowRight') setRailWidth((w) => clampRail(w - SPLIT_STEP));
+      else if (e.key === 'Home') setRailWidth(clampRail(RAIL_MAX));
+      else if (e.key === 'End') setRailWidth(clampRail(RAIL_MIN));
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
 
   const go = (next: number) => {
     if (pageCount === 0) return;
@@ -332,7 +398,11 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
   const pageLabel = (i: number) => (i === rounds.length ? 'Rückblick' : roundLabel(rounds[i]));
 
   return (
-    <div className={`st-studio${planning ? ' st-studio--coach' : ''}`}>
+    <div
+      ref={studioRef}
+      className={`st-studio${planning ? ' st-studio--coach' : ' st-studio--split'}`}
+      style={planning ? undefined : ({ '--st-rail-width': `${railWidth}px` } as CSSProperties)}
+    >
       {/* ------------------------------------------------ Worksheet (after Starten) */}
       {!planning && (
       <section className="st-sheet" ref={sheetRef} aria-label="Übung" {...swipeHandlers}>
@@ -373,6 +443,24 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
           )}
         </div>
       </section>
+      )}
+
+      {/* ------------------------------------------------ Divider: drag, arrow keys, double-click resets */}
+      {!planning && (
+        <div
+          className="st-split"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Breite von Übung und Coach"
+          aria-valuemin={RAIL_MIN}
+          aria-valuemax={RAIL_MAX}
+          aria-valuenow={railWidth}
+          tabIndex={0}
+          title="Ziehen, um die Breite zu ändern · Doppelklick: zurücksetzen"
+          {...splitHandlers}
+        >
+          <span className="st-split__grip" aria-hidden="true" />
+        </div>
       )}
 
       {/* ------------------------------------------------ Coach */}
@@ -741,9 +829,6 @@ function Event({ children, tick = false }: { children: ReactNode; tick?: boolean
 function CoachMessage({ children, active = false }: { children: ReactNode; active?: boolean }) {
   return (
     <article className={`st-msg st-msg--coach${active ? ' st-msg--active' : ''}`}>
-      <span className="st-avatar st-avatar--small" aria-hidden="true">
-        C
-      </span>
       <div className="st-msg__body">
         <span className="er-visually-hidden">Coach:</span>
         <div className="st-msg__content">{children}</div>

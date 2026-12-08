@@ -13,7 +13,7 @@
  * saved phrases stay.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   fetchLearning,
   fetchPhrases,
@@ -132,16 +132,11 @@ export function Profil() {
               Gezeigt: zweimal ohne Hilfe richtig, an verschiedenen Beispielen. Später bestätigt: noch einmal ohne Hilfe, an
               einem späteren Tag.
             </p>
-            {learning.areas.map((area) => (
-              <div key={area.id} className="pf-area">
-                <h3 className="pf-area__label">{area.label}</h3>
-                <ul className="pf-index">
-                  {area.skills.map((skill) => (
-                    <SkillRow key={skill.id} skill={skill} focus={learning.next_step?.subskill ?? null} />
-                  ))}
-                </ul>
-              </div>
-            ))}
+            <div className="pf-areas">
+              {learning.areas.map((area) => (
+                <AreaCard key={area.id} area={area} focus={learning.next_step?.subskill ?? null} />
+              ))}
+            </div>
           </section>
         </>
       )}
@@ -329,29 +324,80 @@ function StatusChip({ status, label, recheck = false }: { status: string; label:
   );
 }
 
-function SkillRow({ skill, focus }: { skill: IndexSkill; focus: string | null }) {
-  if (skill.subskills.length === 0) {
-    return (
-      <li className="pf-skill pf-skill--plain">
-        <span className="pf-skill__label">{skill.label}</span>
-        <StatusChip status={skill.status} label={skill.statusLabel} />
-      </li>
-    );
-  }
-  const open = skill.subskills.some((s) => s.id === focus || s.evidence.length > 0);
+function Chevron() {
   return (
-    <li className="pf-skill pf-skill--open">
-      <details className="pf-detail" open={open}>
-        <summary className="pf-detail__summary">
-          <span className="pf-skill__label">{skill.label}</span>
-          <StatusChip status={skill.status} label={skill.statusLabel} />
-        </summary>
-        <ul className="pf-subskills">
-          {skill.subskills.map((sub) => (
-            <SubskillRow key={sub.id} sub={sub} focus={sub.id === focus} />
-          ))}
-        </ul>
-      </details>
+    <svg className="pf-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+/** A disclosure that remembers being opened or closed while the Profil is on screen. */
+function Fold({ className, open, summary, children }: { className: string; open: boolean; summary: ReactNode; children: ReactNode }) {
+  const [isOpen, setOpen] = useState(open);
+  return (
+    <details className={className} open={isOpen} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary className={`${className}__summary`}>
+        {summary}
+        <Chevron />
+      </summary>
+      {isOpen && <div className={`${className}__body`}>{children}</div>}
+    </details>
+  );
+}
+
+/** One area of the B1 index (Kasus & Endungen, Sätze verbinden …) as a card that folds. */
+function AreaCard({ area, focus }: { area: LearningOverview['areas'][number]; focus: string | null }) {
+  const tested = area.skills.filter((s) => s.status !== 'untested').length;
+  const hasFocus = area.skills.some((s) => s.subskills.some((sub) => sub.id === focus));
+  return (
+    <Fold
+      className="pf-area"
+      open={hasFocus}
+      summary={
+        <span className="pf-area__head">
+          <span className="pf-area__label">{area.label}</span>
+          <span className="pf-area__count">
+            {tested} von {area.skills.length} geprüft
+          </span>
+        </span>
+      }
+    >
+      <ul className="pf-index">
+        {area.skills.map((skill) => (
+          <SkillRow key={skill.id} skill={skill} focus={focus} />
+        ))}
+      </ul>
+    </Fold>
+  );
+}
+
+function SkillRow({ skill, focus }: { skill: IndexSkill; focus: string | null }) {
+  const hasFocus = skill.subskills.some((s) => s.id === focus);
+  return (
+    <li className="pf-skill-item">
+      <Fold
+        className="pf-skillfold"
+        open={hasFocus}
+        summary={
+          <span className="pf-skillfold__head">
+            <span className="pf-skill__label">{skill.label}</span>
+            <StatusChip status={skill.status} label={skill.statusLabel} />
+          </span>
+        }
+      >
+        {skill.subskills.length > 0 ? (
+          <ul className="pf-subskills">
+            {skill.subskills.map((sub) => (
+              <SubskillRow key={sub.id} sub={sub} focus={sub.id === focus} />
+            ))}
+          </ul>
+        ) : (
+          <p className="pf-sub__counts">
+            Noch keine Übungen dazu.{skill.vhs.length > 0 ? ` VHS-Lernportal B1, Lektion ${skill.vhs.join(' und ')}.` : ''}
+          </p>
+        )}
+      </Fold>
     </li>
   );
 }
