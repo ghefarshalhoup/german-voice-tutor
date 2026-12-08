@@ -23,6 +23,11 @@ CALLS_URL = "https://api.openai.com/v1/realtime/calls"
 DEFAULT_MODEL = "gpt-realtime"
 DEFAULT_VOICE = "marin"
 DEFAULT_TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"
+# OpenAI filters the learner's audio before turn detection and the model hear it, so a cough,
+# a keyboard or room noise is less likely to count as speech. far_field suits laptop
+# microphones, near_field a headset; "off" sends no filter.
+NOISE_REDUCTION_TYPES = ("near_field", "far_field")
+DEFAULT_NOISE_REDUCTION = "far_field"
 REQUEST_TIMEOUT_S = 15.0
 
 SAVE_PHRASE_TOOL: dict[str, Any] = {
@@ -75,11 +80,18 @@ class RealtimeError(RuntimeError):
         self.status = status
 
 
+def _noise_reduction_setting() -> str:
+    """REALTIME_NOISE_REDUCTION: near_field, far_field or off. Anything else means the default."""
+    value = (os.environ.get("REALTIME_NOISE_REDUCTION") or "").strip().lower()
+    return value if value in (*NOISE_REDUCTION_TYPES, "off") else DEFAULT_NOISE_REDUCTION
+
+
 def settings() -> dict[str, str]:
     return {
         "model": os.environ.get("REALTIME_MODEL") or DEFAULT_MODEL,
         "voice": os.environ.get("REALTIME_VOICE") or DEFAULT_VOICE,
         "transcribeModel": os.environ.get("REALTIME_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL,
+        "noiseReduction": _noise_reduction_setting(),
     }
 
 
@@ -90,23 +102,24 @@ def build_session(
     voice: str,
     transcribe_model: str,
     turn_detection: dict[str, Any] | None = None,
+    noise_reduction: str | None = None,
 ) -> dict[str, Any]:
     """The session config sent with the client-secret request (and so fixed for the call).
     turn_detection defaults to server_vad (the original screen); a mood call passes
-    semantic_vad with low eagerness."""
+    semantic_vad with low eagerness and no automatic interruption (the browser decides).
+    noise_reduction is near_field or far_field; None or "off" sends no filter."""
+    audio_input: dict[str, Any] = {
+        # Captions of the learner's speech; the model itself listens to the audio.
+        "transcription": {"model": transcribe_model, "language": "de"},
+        "turn_detection": turn_detection or {"type": "server_vad"},
+    }
+    if noise_reduction in NOISE_REDUCTION_TYPES:
+        audio_input["noise_reduction"] = {"type": noise_reduction}
     return {
         "type": "realtime",
         "model": model,
         "instructions": instructions + TOOL_INSTRUCTIONS,
-        "audio": {
-            "input": {
-                # Captions of the learner's speech; the model itself listens to the audio.
-                "transcription": {"model": transcribe_model, "language": "de"},
-                # Server-side turn detection: the learner can interrupt the reply.
-                "turn_detection": turn_detection or {"type": "server_vad"},
-            },
-            "output": {"voice": voice},
-        },
+        "audio": {"input": audio_input, "output": {"voice": voice}},
         "tools": [SAVE_PHRASE_TOOL],
         "tool_choice": "auto",
     }

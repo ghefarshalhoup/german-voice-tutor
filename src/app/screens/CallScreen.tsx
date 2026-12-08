@@ -30,6 +30,8 @@ interface Props {
   mood: Mood;
   length: CallLength;
   voiceGender: VoiceGender;
+  /** Guided call: the B1 subskill from Profil. Null or absent: a free call. */
+  target?: string | null;
   audioCtx: AudioContext;
   onEnd: (messages: ReadonlyArray<ChatMessage>, saved: ReadonlyArray<SavedPhrase>) => void;
   onRetry: () => void;
@@ -61,7 +63,7 @@ const formatClock = (seconds: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry, onCancel }: Props) {
+export function CallScreen({ mood, length, voiceGender, target = null, audioCtx, onEnd, onRetry, onCancel }: Props) {
   const sessionRef = useRef<TutorSession | null>(null);
   const [status, setStatus] = useState<ConversationStatus>('loading');
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -72,6 +74,13 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
   const [elapsed, setElapsed] = useState(0);
   const [saved, setSaved] = useState<ReadonlyArray<SavedPhrase>>([]);
   const [toast, setToast] = useState<string | null>(null);
+
+  // A call is a focus mode: the app bar hides its navigation until the call ends.
+  useEffect(() => {
+    const app = document.querySelector('.er-app');
+    app?.setAttribute('data-focus', 'call');
+    return () => app?.removeAttribute('data-focus');
+  }, []);
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const connectedAt = useRef<number | null>(null);
@@ -82,7 +91,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
   // ---------------------------------------------------------------- session lifecycle
 
   useEffect(() => {
-    const session = new TutorSession(audioCtx, {}, { mood, length, voiceGender });
+    const session = new TutorSession(audioCtx, {}, { mood, length, voiceGender, ...(target ? { target } : {}) });
     sessionRef.current = session;
     const unsubscribe = session.subscribeEvents((event: SessionEvent) => {
       switch (event.type) {
@@ -136,7 +145,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
       session.dispose(); // closes data channel + peer connection, stops every track and the audio
       sessionRef.current = null;
     };
-  }, [audioCtx, mood, length, voiceGender]);
+  }, [audioCtx, mood, length, voiceGender, target]);
 
   const hangUp = () => {
     if (ended.current) return;
@@ -217,7 +226,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
               : 'Die Verbindung zum Gesprächspartner ist nicht zustande gekommen oder abgebrochen. Prüfe, ob das Backend läuft, und versuche es noch einmal.'}
           </p>
           {import.meta.env.DEV && failure.detail && (
-            <p className="er-muted" style={{ fontSize: 'var(--text-caption)', margin: 0 }}>
+            <p className="er-muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
               {failure.detail.slice(0, 200)}
             </p>
           )}

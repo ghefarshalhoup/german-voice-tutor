@@ -77,14 +77,128 @@ export const fetchProfile = () => getJson<StudioProfile>('/api/studio/profile');
 export const fetchPhrases = () => getJson<{ phrases: SavedPhrase[] }>('/voice/phrases').then((r) => r.phrases);
 
 /** Start over in the Studio. The server keeps the old profile as a backup file. */
-export const resetProfile = () => postJson<{ ok: boolean; backup: string | null }>('/api/studio/profile/reset', {});
+export const resetProfile = () =>
+  postJson<{ ok: boolean; backup: string | null; learningBackup?: string | null }>('/api/studio/profile/reset', {});
+
+// ---------------------------------------------------------------- B1 learning profile (learning.py)
+
+export type SkillStatus = 'untested' | 'building' | 'shown' | 'confirmed';
+export type Channel = 'written' | 'spoken';
+export type Activity = 'studio' | 'stimme';
+
+/** One observation: what the learner actually wrote or said, and whether help was given. */
+export interface Evidence {
+  id: string;
+  session_id: string;
+  date: string;
+  subskill: string;
+  source: 'studio' | 'stimme';
+  channel: Channel;
+  example: string;
+  answer: string;
+  expected: string;
+  outcome: 'correct' | 'wrong' | 'partly';
+  help: boolean;
+  note: string;
+}
+
+export interface ChannelCounts {
+  independent: number;
+  guided: number;
+  wrong: number;
+}
+
+export interface Subskill {
+  id: string;
+  label: string;
+  short: string;
+  status: SkillStatus;
+  statusLabel: string;
+  recheck: boolean;
+  counts: Record<Channel, ChannelCounts>;
+  shown_on: string | null;
+  confirmed_on: string | null;
+  needed: number;
+  evidence: Evidence[];
+}
+
+export interface IndexSkill {
+  id: string;
+  label: string;
+  vhs: number[];
+  status: SkillStatus;
+  statusLabel: string;
+  subskills: Subskill[];
+}
+
+/** The one shared next step both agents read. */
+export interface NextStep {
+  subskill: string;
+  activity: Activity;
+  reason: string;
+  due: string | null;
+  since?: string;
+  label?: string;
+  skill_label?: string;
+  short?: string;
+}
+
+export interface LearningSession {
+  id: string;
+  kind: 'studio' | 'stimme';
+  mode: 'guided' | 'free' | null;
+  target: string | null;
+  title: string;
+  date: string;
+  evidence: number;
+  subskills: string[];
+}
+
+export interface LearningOverview {
+  level: string;
+  next_step: NextStep | null;
+  areas: { id: string; label: string; skills: IndexSkill[] }[];
+  sessions: LearningSession[];
+}
+
+/** What a finished session added (Studio finish or Rückblick). */
+export interface SavedEvidence {
+  subskill: string;
+  label: string;
+  example: string;
+  channel: Channel;
+  outcome: Evidence['outcome'];
+  help: boolean;
+}
+
+export const fetchLearning = () => getJson<LearningOverview>('/api/learning');
+
+/** The subskill with this id from an overview, with its skill. */
+export function findSubskill(view: LearningOverview, id: string | null | undefined): Subskill | null {
+  if (!id) return null;
+  for (const area of view.areas) for (const skill of area.skills) for (const sub of skill.subskills) if (sub.id === id) return sub;
+  return null;
+}
 
 /**
  * One Studio turn: the whole conversation so far (empty to start a session). finishId is set
  * only by the "Sitzung beenden" button; a retry sends the same id, so the session is saved once.
+ * feedbackLanguage is the language of the coach's explanations; exercises stay German.
  */
-export function sendStudio(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>, finishId?: string) {
-  return postJson<StudioResponse>('/api/studio', finishId ? { messages, finishId } : { messages });
+export type FeedbackLanguage = 'de' | 'en';
+
+export function sendStudio(
+  messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>,
+  finishId?: string,
+  feedbackLanguage: FeedbackLanguage = 'en',
+  target?: string | null,
+) {
+  return postJson<StudioResponse>('/api/studio', {
+    messages,
+    feedbackLanguage,
+    ...(finishId ? { finishId } : {}),
+    ...(target ? { target } : {}),
+  });
 }
 
 export interface Correction {
@@ -99,12 +213,26 @@ export interface Rueckblick {
   corrections: Correction[];
   oneBigWin: string;
   levelEstimate: string;
+  /** True only after the server wrote the call to the B1 profile. */
+  profileSaved?: boolean;
+  /** What the call added; empty: every skill stayed as it was. */
+  evidence?: SavedEvidence[];
+  nextStep?: NextStep | null;
 }
 
-export function fetchRueckblick(mood: Mood, length: CallLength, messages: ReadonlyArray<ChatMessage>) {
+/** callId: one per call, so a retry never records twice. target: the subskill of a guided call. */
+export function fetchRueckblick(
+  mood: Mood,
+  length: CallLength,
+  messages: ReadonlyArray<ChatMessage>,
+  callId?: string,
+  target?: string | null,
+) {
   return postJson<Rueckblick>('/api/rueckblick', {
     mood,
     length,
     messages: messages.filter((m) => m.content.trim()),
+    ...(callId ? { callId } : {}),
+    ...(target ? { target } : {}),
   });
 }

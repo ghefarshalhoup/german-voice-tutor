@@ -1,0 +1,115 @@
+{
+  "level": "B1",
+  "source": "Grammar of the VHS-Lernportal B1 course (units 1-11), grouped by skill. Only 'Dativ nach mit' has subskills so far; the other skills are listed and stay 'Noch nicht geprüft'.",
+  "areas": [
+    {
+      "id": "kasus",
+      "label": "Kasus & Endungen",
+      "skills": [
+        {
+          "id": "dativ_mit",
+          "label": "Dativ nach „mit“",
+          "vhs": [1, 4],
+          "subskills": [
+            {
+              "id": "dativ_mit_bestimmt",
+              "label": "Dativ nach „mit“ · bestimmter Artikel",
+              "short": "bestimmter Artikel",
+              "description": "After „mit“ the definite article is dative singular: dem (masculine, neuter), der (feminine). Examples: mit dem Zug, mit dem Fahrrad, mit der Bahn. Not: mit den Zug, mit die Bahn. Plural (mit den Kindern) and ein-/possessive words (mit meinem Bruder) are other subskills.",
+              "pattern": "\\bmit\\s+(dem|der|den|die|das|des)\\b",
+              "call": {
+                "rolle": "Du bist ein freundlicher Kollege. Ihr sprecht in der Kaffeepause über den Alltag.",
+                "ziel": "Gib dem Lernenden natürliche Gelegenheiten, „mit“ mit dem bestimmten Artikel im Dativ zu benutzen (mit dem Zug, mit der Bahn, mit dem Chef). Sag ihm die Form nicht vor und frag nicht nach Grammatik.",
+                "einstieg": "Frag ihn, wie er zur Arbeit kommt."
+              }
+            },
+            {
+              "id": "dativ_mit_possessiv",
+              "label": "Dativ nach „mit“ · ein- und Possessivartikel",
+              "short": "ein- und Possessivartikel",
+              "description": "After „mit“: einem / einer, meinem / meiner, deinem, seinem, ihrem, unserem. Examples: mit einem Freund, mit meiner Schwester.",
+              "pattern": "\\bmit\\s+(k?ein|mein|dein|sein|ihr|unser|eur|euer)\\w*\\b",
+              "call": {
+                "rolle": "Du bist ein Nachbar. Ihr plant ein Wochenende.",
+                "ziel": "Gib dem Lernenden Gelegenheiten, „mit“ mit ein- oder Possessivartikel zu benutzen (mit meinem Bruder, mit einer Freundin). Sag die Form nicht vor.",
+                "einstieg": "Frag ihn, mit wem er am Wochenende etwas unternimmt."
+              }
+            },
+            {
+              "id": "dativ_mit_plural",
+              "label": "Dativ nach „mit“ · Plural",
+              "short": "Plural",
+              "description": "After „mit“ in the plural: den + noun with -n. Examples: mit den Kindern, mit den Kollegen.",
+              "pattern": "\\bmit\\s+den\\s+\\w+",
+              "call": {
+                "rolle": "Du bist ein Freund. Ihr erzählt euch von der Familie und der Arbeit.",
+                "ziel": "Gib dem Lernenden Gelegenheiten, „mit den …n“ im Plural zu benutzen (mit den Kindern, mit den Kollegen). Sag die Form nicht vor.",
+                "einstieg": "Frag ihn, mit wem er seine Abende verbringt."
+              }
+            }
+          ]
+        },
+        { "id": "adj_dativ", "label": "Adjektivendungen im Dativ", "vhs": [1], "subskills": [] },
+        { "id": "genitiv_praep", "label": "Genitiv nach wegen, trotz, statt", "vhs": [1, 8], "subskills": [] },
+        { "id": "pronomen_stellung", "label": "Stellung von Dativ- und Akkusativpronomen", "vhs": [4], "subskills": [] },
+        { "id": "indef_pronomen", "label": "jemand, niemand, irgend-", "vhs": [10], "subskills": [] }
+      ]
+    },
+    {
+      "id": "saetze",
+      "label": "Sätze verbinden",
+      "skills": [
+        { "id": "konn_zweiteilig", "label": "Zweiteilige Konnektoren (entweder … oder, zwar … aber)", "vhs": [1, 5], "subskills": [] },
+        { "id": "obwohl_trotzdem", "label": "obwohl und trotzdem", "vhs": [2], "subskills": [] },
+        { "id": "da_weil", "label": "da, weil, deshalb, denn", "vhs": [3], "subskills": [] },
+        { "id": "falls", "label": "falls", "vhs": [4], "subskills": [] },
+        { "id": "als_wenn", "label": "als und wenn", "vhs": [7], "subskills": [] },
+        { "id": "temporal", "label": "bevor, während, seitdem, nachdem", "vhs": [8], "subskills": [] },
+        { "id": "indem", "label": "indem", "vhs": [9], "subskills": [] },
+        { "id": "je_desto", "label": "je … desto", "vhs": [11], "subskills": [] },
+        { "id": "indirekte_fragen", "label": "Indirekte Fragen (ob, W-Wort)", "vhs": [7, 8], "subskills": [] },
+        { "id": "relativsaetze", "label": "Relativsätze (auch mit was und Präposition)", "vhs": [5, 8], "subskills": [] }
+      ]
+    },
+    {
+      "id": "infinitiv",
+      "label": "Infinitivsätze",
+      "skills": [
+        { "id": "zu_infinitiv", "label": "zu + Infinitiv", "vhs": [2], "subskills": [] },
+        { "id": "um_ohne_statt", "label": "um, ohne, (an)statt … zu", "vhs": [3, 5], "subskills": [] },
+        { "id": "brauchen_zu", "label": "nicht / nur brauchen + zu", "vhs": [9], "subskills": [] },
+        { "id": "lassen", "label": "lassen", "vhs": [7], "subskills": [] }
+      ]
+    },
+    {
+      "id": "zeit",
+      "label": "Zeitformen & Passiv",
+      "skills": [
+        { "id": "praeteritum", "label": "Präteritum", "vhs": [6], "subskills": [] },
+        { "id": "plusquamperfekt", "label": "Plusquamperfekt", "vhs": [11], "subskills": [] },
+        { "id": "futur", "label": "Futur I", "vhs": [3], "subskills": [] },
+        { "id": "passiv_praesens", "label": "Passiv Präsens (auch mit Modalverben)", "vhs": [4], "subskills": [] },
+        { "id": "passiv_praeteritum", "label": "Passiv Präteritum", "vhs": [6], "subskills": [] }
+      ]
+    },
+    {
+      "id": "konjunktiv",
+      "label": "Konjunktiv II",
+      "skills": [
+        { "id": "k2_hoeflich", "label": "Höfliche Bitten und Ratschläge", "vhs": [2, 9], "subskills": [] },
+        { "id": "k2_wunsch", "label": "Wünsche", "vhs": [8], "subskills": [] },
+        { "id": "k2_irreal", "label": "Irreale Bedingungen", "vhs": [9], "subskills": [] },
+        { "id": "k2_vergangenheit", "label": "Vergangenheit (hätte / wäre + Partizip)", "vhs": [10], "subskills": [] }
+      ]
+    },
+    {
+      "id": "woerter",
+      "label": "Wörter & Wortbildung",
+      "skills": [
+        { "id": "praep_verben", "label": "Verben mit Präposition, wofür / dafür", "vhs": [8, 10], "subskills": [] },
+        { "id": "partizip_adj", "label": "Partizipien als Adjektive", "vhs": [11], "subskills": [] },
+        { "id": "wortbildung", "label": "Adjektive mit Präfix und Suffix", "vhs": [4, 10], "subskills": [] }
+      ]
+    }
+  ]
+}

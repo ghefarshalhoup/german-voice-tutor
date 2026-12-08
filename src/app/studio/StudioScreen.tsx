@@ -1,31 +1,45 @@
 /**
- * Studio (#/studio): two panels.
+ * Studio (#/studio): the worksheet is the main canvas, the coach sits in a rail beside it.
  *
- *   Übung (left)    the worksheet: one Übung at a time, then its corrections item by item
- *   Coach (right)   the conversation: the coach's text, short scores and pictures, your messages
+ *   Worksheet   one Übung at a time; after grading a result block on top (score, what went well,
+ *               what to practise, Weiter, the coach's report) and ✓/✗ with the right answer on
+ *               every item. A pager (dots, ← →, swipe) moves between the rounds; after the
+ *               session the last page is the Rückblick.
+ *   Coach       the conversation: the coach's sentences, your messages, small events, links to
+ *               the round a message belongs to. Feedback language DE | EN sits on top.
  *
- * A session is several Übungen in a row. After Abgeben the coach grades the round (✓/✗ on the
- * worksheet, a short score in the chat) and already sends the next Übung; the worksheet stays
- * on the graded round until "Weiter". Only "Sitzung beenden" ends the session with a Rückblick:
- * the button sends its turn with a finish id (a request field typed text cannot set), a retry
- * reuses that id so the session is saved once, and "Profil gespeichert" shows only when the
- * server confirms it wrote the profile.
- * Earlier rounds stay reachable with the pager, the arrow keys or a swipe.
+ * A session is several Übungen in a row. After Abgeben the coach grades the round and already
+ * sends the next Übung; the worksheet stays on the graded round until "Weiter". Only "Sitzung
+ * beenden" ends the session with a Rückblick: the button sends its turn with a finish id (a
+ * request field typed text cannot set), a retry reuses that id so the session is saved once,
+ * and "Profil gespeichert" shows only when the server confirms it wrote the profile.
  *
  * The conversation lives in the browser and in localStorage (a reload resumes the session);
  * every turn sends it to POST /api/studio. The coach (backend/studio.py) does the teaching.
+ *
+ * A session starts with the coach alone: it proposes a plan (topic, style, length) for the shared
+ * next step, or for the subskill Profil opened the Studio with (#/studio?skill=…). The learner can
+ * change any of it, in the plan card or in the chat; Starten sends "PLAN ANGENOMMEN …" and only
+ * then does the worksheet appear.
  */
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
-import { sendStudio } from '../api';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
+import { fetchLearning, findSubskill, sendStudio, type FeedbackLanguage } from '../api';
 import { navigate } from '../router';
-import { BackLink, Button } from '../ui';
+import { Button } from '../ui';
 import { BlockView } from './Blocks';
 import { ExercisePanel, answersMessage, type ExerciseState } from './ExercisePanel';
-import { deriveRounds, isAnswersTurn, isFinishTurn, roundLabel, type Round } from './pages';
-import type { Answers, StudioTurn } from './types';
+import { PLAN_PREFIX, deriveRounds, isAnswersTurn, isFinishTurn, isPlanTurn, isVisual, roundLabel, type Round } from './pages';
+import type { Answers, Block, Plan, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
+const LANGUAGE_KEY = 'er-studio-feedback-language';
+const RAIL_WIDTH_KEY = 'er-studio-rail-width';
+const RAIL_DEFAULT = 380;
+const RAIL_MIN = 300;
+const RAIL_MAX = 720;
+const SHEET_MIN = 420;
+const SPLIT_STEP = 24;
 const MAX_MESSAGE_CHARS = 2000;
 const FINISH_MESSAGE = 'Ich möchte die Sitzung jetzt beenden. Bitte gib mir den Rückblick.';
 const SWIPE_PX = 60;
@@ -41,6 +55,8 @@ interface Saved {
   turns: StudioTurn[];
   answers: Record<number, Answers>; // per round
   startedAt?: number;
+  /** The B1 subskill this session is for (opened from Profil), or null. */
+  target?: string | null;
 }
 
 function loadSaved(): Saved | null {
@@ -52,16 +68,42 @@ function loadSaved(): Saved | null {
   }
 }
 
+function loadRailWidth(): number {
+  try {
+    const n = Number(window.localStorage.getItem(RAIL_WIDTH_KEY));
+    return n >= RAIL_MIN && n <= RAIL_MAX ? n : RAIL_DEFAULT;
+  } catch {
+    return RAIL_DEFAULT;
+  }
+}
+
+function loadLanguage(): FeedbackLanguage {
+  try {
+    return window.localStorage.getItem(LANGUAGE_KEY) === 'de' ? 'de' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
 /** Arrow keys belong to the field that has focus (radio groups, text). */
 function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]');
 }
 
-export function StudioScreen() {
-  const saved = useRef(loadSaved()).current;
+export function StudioScreen({ skill = null }: { skill?: string | null }) {
+  // Opened from Profil for another subskill than the saved session's: start a new session.
+  const saved = useRef((() => {
+    const s = loadSaved();
+    return s && skill && (s.target ?? null) !== skill ? null : s;
+  })()).current;
+  const target = skill ?? saved?.target ?? null;
+  const [targetLabel, setTargetLabel] = useState<string | null>(null);
   const [turns, setTurns] = useState<StudioTurn[]>(saved?.turns ?? []);
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
   const [startedAt, setStartedAt] = useState<number>(saved?.startedAt ?? Date.now());
+  const [language, setLanguage] = useState<FeedbackLanguage>(loadLanguage);
+  const [railWidth, setRailWidth] = useState<number>(loadRailWidth);
+  const studioRef = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   // A conversation that ends with the learner's turn was never answered (the request failed, or
   // the page was reloaded while waiting): offer the retry again instead of a stuck worksheet.
@@ -69,30 +111,59 @@ export function StudioScreen() {
     saved && saved.turns.length > 0 && saved.turns[saved.turns.length - 1].role === 'user' ? saved.turns : null,
   );
   const [draft, setDraft] = useState('');
-  const [view, setView] = useState<number | null>(null); // null: follow the newest round
+  const [view, setView] = useState<number | null>(null); // null: follow the newest page
   const listRef = useRef<HTMLDivElement>(null);
-  const exerciseCol = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  useEffect(() => {
+    if (!target) return;
+    fetchLearning()
+      .then((view) => setTargetLabel(findSubskill(view, target)?.label ?? null))
+      .catch(() => setTargetLabel(null));
+  }, [target]);
 
   const { rounds, roundOfTurn } = useMemo(() => deriveRounds(turns), [turns]);
-  const finalTurn = turns.find((t) => t.reply?.session_done);
+  const finalIndex = turns.findIndex((t) => t.reply?.session_done);
+  const finalTurn = finalIndex >= 0 ? turns[finalIndex] : undefined;
   const done = finalTurn !== undefined;
-  const index = rounds.length === 0 ? -1 : Math.min(view ?? rounds.length - 1, rounds.length - 1);
-  const round: Round | undefined = rounds[index];
+  const reviewBlocks: Block[] = finalTurn?.reply?.chat.filter(isVisual) ?? [];
+  const hasReview = done && reviewBlocks.length > 0;
+  const pageCount = rounds.length + (hasReview ? 1 : 0);
+  const index = pageCount === 0 ? -1 : Math.min(view ?? pageCount - 1, pageCount - 1);
+  const onReview = hasReview && index === rounds.length;
+  const round: Round | undefined = onReview ? undefined : rounds[index];
   const newest = rounds[rounds.length - 1];
+  // Before the first Übung the coach is alone on screen: the plan, then Starten.
+  const planning = rounds.length === 0 && !done;
+  const accepted = turns.some(isPlanTurn);
+  const planIndex = (() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (isPlanTurn(turns[i])) return -1; // the newest plan was already accepted
+      if (turns[i].reply?.plan) return i;
+    }
+    return -1;
+  })();
+  const openPlan: Plan | null = planning && planIndex >= 0 ? (turns[planIndex].reply?.plan ?? null) : null;
 
-  // Slide direction for the round change animation; each round starts at its top.
+  // Slide direction for the page change animation; a new page starts at the top of the sheet.
   const shown = useRef(index);
   const direction = index >= shown.current ? 'next' : 'prev';
   useEffect(() => {
+    if (shown.current !== index) {
+      const top = sheetRef.current?.getBoundingClientRect().top ?? 0;
+      if (top < 0) window.scrollTo({ top: window.scrollY + top - 80, behavior: 'smooth' });
+    }
     shown.current = index;
-    exerciseCol.current?.scrollTo({ top: 0 });
   }, [index]);
 
   // A reply that grades a round and brings the next one keeps the graded round on screen, so
-  // the corrections sit next to the answers; "Weiter" goes on. A new Übung alone: show it.
+  // the corrections sit next to the answers; "Weiter" goes on. A new Übung alone, or the
+  // session's Rückblick: show it.
   const turnCount = useRef(turns.length);
   const roundCount = useRef(rounds.length);
   useEffect(() => {
@@ -103,29 +174,87 @@ export function StudioScreen() {
     if (!grewTurns) return;
     const last = turns.length - 1;
     const graded = rounds.findIndex((r) => r.gradedBy === last);
-    if (graded >= 0) setView(graded === rounds.length - 1 ? null : graded);
+    if (turns[last]?.reply?.session_done) setView(null);
+    else if (graded >= 0) setView(graded === rounds.length - 1 ? null : graded);
     else if (grewRounds) setView(null);
   }, [turns, rounds]);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt } satisfies Saved));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt, target } satisfies Saved));
     } catch {
       // Storage full or blocked: the session still works, it just will not survive a reload.
     }
-  }, [turns, answers, startedAt]);
+  }, [turns, answers, startedAt, target]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LANGUAGE_KEY, language);
+    } catch {
+      // ignore
+    }
+  }, [language]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [turns, pending]);
 
-  const go = (next: number) => {
-    if (rounds.length === 0) return;
-    const clamped = Math.max(0, Math.min(rounds.length - 1, next));
-    setView(clamped === rounds.length - 1 ? null : clamped);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RAIL_WIDTH_KEY, String(railWidth));
+    } catch {
+      // ignore
+    }
+  }, [railWidth]);
+
+  /** The coach's width, kept so the worksheet never gets narrower than SHEET_MIN. */
+  const clampRail = (width: number) => {
+    const total = studioRef.current?.getBoundingClientRect().width ?? 0;
+    const max = total > 0 ? Math.min(RAIL_MAX, total - SHEET_MIN - 24) : RAIL_MAX;
+    return Math.round(Math.max(RAIL_MIN, Math.min(Math.max(RAIL_MIN, max), width)));
   };
 
-  // ← / → move through the rounds unless a field has focus.
+  const dragFrom = useRef<{ x: number; width: number } | null>(null);
+  const splitHandlers = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragFrom.current = { x: e.clientX, width: railWidth };
+      document.body.classList.add('st-resizing');
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      const from = dragFrom.current;
+      if (from) setRailWidth(clampRail(from.width + (from.x - e.clientX)));
+    },
+    onPointerUp: () => {
+      dragFrom.current = null;
+      document.body.classList.remove('st-resizing');
+    },
+    onPointerCancel: () => {
+      dragFrom.current = null;
+      document.body.classList.remove('st-resizing');
+    },
+    onDoubleClick: () => setRailWidth(clampRail(RAIL_DEFAULT)),
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      // The divider moves with the arrow: left makes the coach wider, right the worksheet.
+      if (e.key === 'ArrowLeft') setRailWidth((w) => clampRail(w + SPLIT_STEP));
+      else if (e.key === 'ArrowRight') setRailWidth((w) => clampRail(w - SPLIT_STEP));
+      else if (e.key === 'Home') setRailWidth(clampRail(RAIL_MAX));
+      else if (e.key === 'End') setRailWidth(clampRail(RAIL_MIN));
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
+
+  const go = (next: number) => {
+    if (pageCount === 0) return;
+    const clamped = Math.max(0, Math.min(pageCount - 1, next));
+    setView(clamped === pageCount - 1 ? null : clamped);
+  };
+
+  // ← / → move through the pages unless a field has focus.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || isTypingTarget(event.target)) return;
@@ -146,8 +275,13 @@ export function StudioScreen() {
       const res = await sendStudio(
         history.map(({ role, content }) => ({ role, content })),
         finishId,
+        languageRef.current,
+        target,
       );
-      setTurns([...history, { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved }]);
+      setTurns([
+        ...history,
+        { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved, learning: res.learning ?? null },
+      ]);
     } catch {
       setFailed(history);
     } finally {
@@ -173,7 +307,13 @@ export function StudioScreen() {
   const onSubmitAnswers = () => {
     if (pending || !round) return;
     const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
-    say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `Antworten zu „${round.exercise.title}“ abgegeben`);
+    say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `${roundLabel(round)} abgegeben`);
+  };
+
+  const onStart = (plan: Plan) => {
+    setStartedAt(Date.now());
+    const text = `${PLAN_LABELS[plan.style]} · ${plan.items} Aufgaben · ${plan.minutes} Min. · ${plan.topic}`;
+    say(`${PLAN_PREFIX}: Thema: ${plan.topic} | Stil: ${plan.style} | Aufgaben: ${plan.items} | Minuten: ${plan.minutes}`, `Starten · ${text}`);
   };
 
   const onSend = (event: FormEvent) => {
@@ -239,12 +379,15 @@ export function StudioScreen() {
     return 'open';
   };
 
-  // "Weiter" on a graded round: to the next round, while it is still open.
+  // "Weiter" on a graded round: to the next round while it is still open, or to the Rückblick.
   const nextRound = round && index < rounds.length - 1 ? rounds[index + 1] : undefined;
-  const next =
-    round?.results && nextRound && !done
+  const next = round?.results
+    ? nextRound && !done
       ? { label: roundLabel(nextRound), onClick: () => go(index + 1) }
-      : null;
+      : hasReview && index === rounds.length - 1
+        ? { label: 'Rückblick', onClick: () => go(rounds.length) }
+        : null
+    : null;
 
   // The retry for a worksheet that was handed in but never graded.
   const retry =
@@ -252,191 +395,440 @@ export function StudioScreen() {
       ? () => void ask(failed)
       : undefined;
 
-  const stackClass = `st-stack${index > 0 ? ' st-stack--before' : ''}${index < rounds.length - 1 ? ' st-stack--after' : ''}`;
+  const pageLabel = (i: number) => (i === rounds.length ? 'Rückblick' : roundLabel(rounds[i]));
 
   return (
-    <div className="st-studio">
-      <header className="st-top">
-        <h1 className="er-title">Studio</h1>
-        {rounds.length > 1 && <Pager rounds={rounds} index={index} onGo={go} />}
-        <BackLink onClick={() => navigate('home')} label="Startseite" />
-      </header>
-
-      <div className="st-columns">
-        {/* ------------------------------------------------ Übung */}
-        <div className={`st-col st-col--exercise ${stackClass}`} ref={exerciseCol} {...swipeHandlers}>
-          <div key={index} className={`st-slide st-slide--${direction}`}>
-            {round ? (
-              <ExercisePanel
-                exercise={round.exercise}
-                state={exerciseState(round)}
-                answers={answers[round.round] ?? {}}
-                results={round.results}
-                busy={pending}
-                next={next}
-                onRetry={retry}
-                onChange={(id, values) =>
-                  setAnswers((prev) => ({ ...prev, [round.round]: { ...(prev[round.round] ?? {}), [id]: values } }))
-                }
-                onSubmit={onSubmitAnswers}
-              />
-            ) : (
-              <ExercisePanel exercise={null} state="none" answers={{}} busy={pending} onChange={() => {}} onSubmit={() => {}} />
-            )}
+    <div
+      ref={studioRef}
+      className={`st-studio${planning ? ' st-studio--coach' : ' st-studio--split'}`}
+      style={planning ? undefined : ({ '--st-rail-width': `${railWidth}px` } as CSSProperties)}
+    >
+      {/* ------------------------------------------------ Worksheet (after Starten) */}
+      {!planning && (
+      <section className="st-sheet" ref={sheetRef} aria-label="Übung" {...swipeHandlers}>
+        {pageCount > 1 && (
+          <div className="st-sheet__bar">
+            <Pager count={pageCount} index={index} label={pageLabel} isDone={(i) => i < rounds.length && !!rounds[i].results} onGo={go} />
           </div>
+        )}
+        <div key={index} className={`st-slide st-slide--${direction}`}>
+          {onReview ? (
+            <SessionReview
+              blocks={reviewBlocks}
+              profileSaved={!!finalTurn?.profileSaved}
+              learning={finalTurn?.learning ?? null}
+              rounds={rounds}
+              onGo={go}
+              onNew={newSession}
+            />
+          ) : round ? (
+            <ExercisePanel
+              exercise={round.exercise}
+              state={exerciseState(round)}
+              answers={answers[round.round] ?? {}}
+              results={round.results}
+              summary={round.summary}
+              report={round.report}
+              fresh={round.gradedBy !== null && round.gradedBy === turns.length - 1}
+              busy={pending}
+              next={next}
+              onRetry={retry}
+              onChange={(id, values) =>
+                setAnswers((prev) => ({ ...prev, [round.round]: { ...(prev[round.round] ?? {}), [id]: values } }))
+              }
+              onSubmit={onSubmitAnswers}
+            />
+          ) : (
+            <ExercisePanel exercise={null} state="none" answers={{}} busy={pending} onChange={() => {}} onSubmit={() => {}} />
+          )}
+        </div>
+      </section>
+      )}
+
+      {/* ------------------------------------------------ Divider: drag, arrow keys, double-click resets */}
+      {!planning && (
+        <div
+          className="st-split"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Breite von Übung und Coach"
+          aria-valuemin={RAIL_MIN}
+          aria-valuemax={RAIL_MAX}
+          aria-valuenow={railWidth}
+          tabIndex={0}
+          title="Ziehen, um die Breite zu ändern · Doppelklick: zurücksetzen"
+          {...splitHandlers}
+        >
+          <span className="st-split__grip" aria-hidden="true" />
+        </div>
+      )}
+
+      {/* ------------------------------------------------ Coach */}
+      <aside className="st-rail" aria-label="Coach">
+        <header className="st-rail__head">
+          <span className="st-avatar" aria-hidden="true">
+            C
+          </span>
+          <span className="st-rail__who">
+            <span className="st-rail__name">Coach</span>
+            {(done || planning) && <span className="st-rail__sub">{done ? 'Sitzung beendet' : 'Neue Sitzung'}</span>}
+            {target && <span className="st-rail__target">Ziel: {targetLabel ?? target}</span>}
+          </span>
+          <div className="st-lang" role="group" aria-label="Sprache der Erklärungen">
+            <span className="st-lang__label">Feedback</span>
+            {(['de', 'en'] as const).map((l) => (
+              <button key={l} type="button" aria-pressed={language === l} onClick={() => setLanguage(l)}>
+                {l.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <div className="st-rail__list" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch mit dem Coach">
+          {turns.map((turn, i) => {
+            if (turn.role === 'user') {
+              if (isFinishTurn(turn)) return <Event key={i}>Sitzung beenden</Event>;
+              if (isPlanTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Plan angenommen'}</Event>;
+              if (isAnswersTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Antworten abgegeben'}</Event>;
+              return <MeMessage key={i} text={turn.display ?? turn.content} />;
+            }
+            if (!turn.reply) return null;
+            const roundTarget = roundOfTurn.get(i);
+            const graded = rounds.findIndex((r) => r.gradedBy === i);
+            const brought = turn.reply.exercise ? rounds.findIndex((r) => r.turn === i) : -1;
+            const isFinal = i === finalIndex;
+            // The visuals of a grading reply live in that round's report, the Rückblick's on its
+            // own page; anything else (an answer to a question) stays here.
+            const keepVisuals = graded < 0 && !(isFinal && hasReview);
+            const blocks = turn.reply.chat.filter((b) => keepVisuals || !isVisual(b));
+            const links: ReactNode[] = [];
+            if (graded >= 0 && graded !== index) {
+              links.push(
+                <button key="r" type="button" className="st-pill" onClick={() => go(graded)}>
+                  Ergebnis {roundLabel(rounds[graded])} <span aria-hidden="true">→</span>
+                </button>,
+              );
+            }
+            if (brought >= 0 && brought !== index && brought !== graded) {
+              links.push(
+                <button key="b" type="button" className="st-pill st-pill--quiet" onClick={() => go(brought)}>
+                  {roundLabel(rounds[brought])} <span aria-hidden="true">→</span>
+                </button>,
+              );
+            }
+            if (isFinal && hasReview && !onReview) {
+              links.push(
+                <button key="f" type="button" className="st-pill" onClick={() => go(rounds.length)}>
+                  Rückblick ansehen <span aria-hidden="true">→</span>
+                </button>,
+              );
+            }
+            const showPlan = i === planIndex && openPlan !== null;
+            if (blocks.length === 0 && links.length === 0 && !showPlan) return null;
+            return (
+              <CoachMessage key={i} active={roundTarget === index || brought === index || (isFinal && onReview)}>
+                {blocks.map((b, k) => (
+                  <BlockView key={k} block={b} />
+                ))}
+                {showPlan && openPlan && <PlanCard key={`plan-${i}`} plan={openPlan} busy={pending} onStart={onStart} />}
+                {links.length > 0 && <div className="st-msg__links">{links}</div>}
+              </CoachMessage>
+            );
+          })}
+          {pending && (
+            <CoachMessage>
+              <div className="er-typing" role="status" aria-label="Der Coach schreibt">
+                <span />
+                <span />
+                <span />
+              </div>
+            </CoachMessage>
+          )}
+          {failed && !pending && (
+            <div className="er-error" role="alert">
+              Der Coach hat nicht geantwortet.{' '}
+              <button type="button" className="er-link" onClick={() => void ask(failed)}>
+                Erneut versuchen
+              </button>
+            </div>
+          )}
+          {done && <Event tick={!!finalTurn?.profileSaved}>{finalTurn?.profileSaved ? 'Sitzung beendet · Profil gespeichert' : 'Sitzung beendet'}</Event>}
         </div>
 
-        {/* ------------------------------------------------ Coach */}
-        <section className="st-col st-col--chat st-chat" aria-label="Coach">
-          <div className="st-chat__list" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch mit dem Coach">
-            {turns.map((turn, i) => {
-              if (turn.role === 'user') {
-                if (isFinishTurn(turn)) {
-                  return (
-                    <div key={i} className="st-event">
-                      Sitzung beenden
-                    </div>
-                  );
-                }
-                if (isAnswersTurn(turn)) {
-                  return (
-                    <div key={i} className="st-event">
-                      <span className="st-event__icon" aria-hidden="true">✓</span>
-                      {turn.display ?? 'Antworten abgegeben'}
-                    </div>
-                  );
-                }
-                return <MeMessage key={i} text={turn.display ?? turn.content} />;
-              }
-              if (!turn.reply) return null;
-              const target = roundOfTurn.get(i);
-              const brought = turn.reply.exercise ? rounds.findIndex((r) => r.turn === i) : -1;
-              return (
-                <CoachMessage key={i} active={target === index || brought === index}>
-                  {turn.reply.chat.map((b, k) => (
-                    <BlockView key={k} block={b} />
-                  ))}
-                  {brought >= 0 && brought !== index && (
-                    <div className="st-msg__links">
-                      <button type="button" className="st-pill st-pill--quiet" onClick={() => go(brought)}>
-                        <span aria-hidden="true">←</span> {roundLabel(rounds[brought])}
-                      </button>
-                    </div>
-                  )}
-                </CoachMessage>
-              );
-            })}
-            {pending && (
-              <CoachMessage>
-                <div className="er-typing" role="status" aria-label="Der Coach schreibt">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              </CoachMessage>
-            )}
-            {failed && !pending && (
-              <div className="er-error" role="alert">
-                Der Coach hat nicht geantwortet.{' '}
-                <button type="button" className="er-link" onClick={() => void ask(failed)}>
-                  Erneut versuchen
-                </button>
-              </div>
-            )}
-            {done && (
-              <div className="st-event">
-                {finalTurn?.profileSaved ? 'Sitzung beendet · Profil gespeichert' : 'Sitzung beendet'}
-              </div>
+        {done ? (
+          <div className="st-rail__end">
+            <button type="button" className="er-link" onClick={() => navigate('profil')}>
+              Profil ansehen
+            </button>
+            <Button onClick={newSession}>Neue Sitzung</Button>
+          </div>
+        ) : (
+          <div className="st-rail__compose">
+            <form className="er-composer" onSubmit={onSend}>
+              <label htmlFor="st-chat-input" className="er-visually-hidden">
+                Nachricht an den Coach
+              </label>
+              <textarea
+                id="st-chat-input"
+                ref={inputRef}
+                className="er-composer__input"
+                rows={1}
+                placeholder={planning ? (accepted ? 'Frag den Coach …' : 'Etwas ändern? Schreib es dem Coach …') : 'Frag den Coach …'}
+                value={draft}
+                maxLength={MAX_MESSAGE_CHARS}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={onComposerKey}
+              />
+              <button type="submit" className="er-link" disabled={pending || !draft.trim()} aria-label="Senden">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </button>
+            </form>
+            {rounds.length > 0 && (
+              <button type="button" className="st-quiet st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE, 'Sitzung beenden', newFinishId())}>
+                Sitzung beenden
+              </button>
             )}
           </div>
-
-          {done ? (
-            <div className="st-chat__end">
-              <button type="button" className="er-link" onClick={() => navigate('profil')}>
-                Profil ansehen
-              </button>
-              <Button onClick={newSession}>Neue Sitzung</Button>
-            </div>
-          ) : (
-            <>
-              <form className="er-composer st-composer" onSubmit={onSend}>
-                <label htmlFor="st-chat-input" className="er-visually-hidden">
-                  Nachricht an den Coach
-                </label>
-                <textarea
-                  id="st-chat-input"
-                  ref={inputRef}
-                  className="er-composer__input"
-                  rows={1}
-                  placeholder="Nachricht an den Coach …"
-                  value={draft}
-                  maxLength={MAX_MESSAGE_CHARS}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={onComposerKey}
-                />
-                <button type="submit" className="er-link" disabled={pending || !draft.trim()}>
-                  Senden <span aria-hidden="true">→</span>
-                </button>
-              </form>
-              {rounds.length > 0 && (
-                <button type="button" className="er-link st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE, 'Sitzung beenden', newFinishId())}>
-                  Sitzung beenden
-                </button>
-              )}
-            </>
-          )}
-        </section>
-      </div>
+        )}
+      </aside>
     </div>
   );
 }
 
 // ---------------------------------------------------------------- pieces
 
-function Pager({ rounds, index, onGo }: { rounds: Round[]; index: number; onGo: (i: number) => void }) {
+const PLAN_LABELS: Record<Plan['style'], string> = {
+  gaps: 'Lücken',
+  choice: 'Auswahl',
+  free_text: 'Freier Text',
+  mixed: 'Gemischt',
+};
+
+/** The coach's offer: topic, style and length, all changeable, then Starten. */
+function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart: (plan: Plan) => void }) {
+  const [draft, setDraft] = useState<Plan>(plan);
+  useEffect(() => setDraft(plan), [plan]);
+  const set = <K extends keyof Plan>(key: K, value: Plan[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  return (
+    <form
+      className="st-plan"
+      aria-label="Vorschlag des Coaches"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && draft.topic.trim()) onStart({ ...draft, topic: draft.topic.trim() });
+      }}
+    >
+      <label className="st-plan__row">
+        <span className="st-plan__label">Thema</span>
+        <input className="st-plan__input" value={draft.topic} maxLength={120} onChange={(e) => set('topic', e.target.value)} />
+      </label>
+      <div className="st-plan__row">
+        <span className="st-plan__label" id="st-plan-style">
+          Stil
+        </span>
+        <div className="st-plan__chips" role="radiogroup" aria-labelledby="st-plan-style">
+          {(Object.keys(PLAN_LABELS) as Plan['style'][]).map((style) => (
+            <button key={style} type="button" role="radio" aria-checked={draft.style === style} onClick={() => set('style', style)}>
+              {PLAN_LABELS[style]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="st-plan__pair">
+        <label className="st-plan__row">
+          <span className="st-plan__label">Aufgaben</span>
+          <select className="st-plan__input" value={draft.items} onChange={(e) => set('items', Number(e.target.value))}>
+            {[3, 5, 8, 10].concat([3, 5, 8, 10].includes(plan.items) ? [] : [plan.items]).sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="st-plan__row">
+          <span className="st-plan__label">Zeit</span>
+          <select className="st-plan__input" value={draft.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
+            {[5, 10, 15, 20].concat([5, 10, 15, 20].includes(plan.minutes) ? [] : [plan.minutes]).sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {n} Min.
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <Button type="submit" disabled={busy || !draft.topic.trim()}>
+        Starten
+      </Button>
+    </form>
+  );
+}
+
+function Pager({
+  count,
+  index,
+  label,
+  isDone,
+  onGo,
+}: {
+  count: number;
+  index: number;
+  label: (i: number) => string;
+  isDone: (i: number) => boolean;
+  onGo: (i: number) => void;
+}) {
   return (
     <nav className="st-pager" aria-label="Übungen">
-      <button type="button" className="st-pager__arrow" onClick={() => onGo(index - 1)} disabled={index <= 0} aria-label="Vorherige Übung">
-        ←
+      <button type="button" className="st-pager__arrow" onClick={() => onGo(index - 1)} disabled={index <= 0} aria-label="Vorherige Seite">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M15 6l-6 6 6 6" />
+        </svg>
       </button>
       <ol className="st-pager__dots">
-        {rounds.map((r, i) => (
+        {Array.from({ length: count }, (_, i) => (
           <li key={i}>
             <button
               type="button"
-              className="st-pager__dot"
+              className={`st-pager__dot${isDone(i) ? ' st-pager__dot--done' : ''}`}
               aria-current={i === index ? 'step' : undefined}
-              aria-label={roundLabel(r)}
-              title={roundLabel(r)}
+              aria-label={label(i)}
+              title={label(i)}
               onClick={() => onGo(i)}
             />
           </li>
         ))}
       </ol>
       <span className="st-pager__label" aria-live="polite">
-        {roundLabel(rounds[index])} · {index + 1}/{rounds.length}
+        <strong>{label(index)}</strong> · {index + 1} von {count}
       </span>
       <button
         type="button"
         className="st-pager__arrow"
         onClick={() => onGo(index + 1)}
-        disabled={index >= rounds.length - 1}
-        aria-label="Nächste Übung"
+        disabled={index >= count - 1}
+        aria-label="Nächste Seite"
       >
-        →
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9 6l6 6-6 6" />
+        </svg>
       </button>
     </nav>
+  );
+}
+
+/** The last page after "Sitzung beenden": the coach's Rückblick blocks, big. */
+function SessionReview({
+  blocks,
+  profileSaved,
+  learning,
+  rounds,
+  onGo,
+  onNew,
+}: {
+  blocks: Block[];
+  profileSaved: boolean;
+  learning: StudioTurn['learning'];
+  rounds: Round[];
+  onGo: (i: number) => void;
+  onNew: () => void;
+}) {
+  return (
+    <section className="st-exercise st-review" aria-label="Rückblick">
+      <header className="st-exercise__head">
+        <p className="st-exercise__number">Sitzung beendet{profileSaved ? ' · Profil gespeichert' : ''}</p>
+        <h2 className="st-exercise__title">Rückblick</h2>
+      </header>
+      {profileSaved && learning && <SavedToProfile learning={learning} />}
+      <div className="st-review__blocks">
+        {blocks.map((block, i) => (
+          <div key={i} className="st-rise" style={{ animationDelay: `${Math.min(i, 5) * 70}ms` }}>
+            <BlockView block={block} />
+          </div>
+        ))}
+      </div>
+      {rounds.length > 0 && (
+        <div className="st-review__rounds">
+          <h3 className="er-label">Übungen dieser Sitzung</h3>
+          <ol>
+            {rounds.map((r, i) => {
+              const right = r.results ? Object.values(r.results).filter((x) => x.verdict === 'right').length : null;
+              return (
+                <li key={i}>
+                  <button type="button" className="st-review__round" onClick={() => onGo(i)}>
+                    <span>{r.exercise.title}</span>
+                    <span className="st-caption">
+                      {right === null ? 'nicht korrigiert' : `${right} / ${r.exercise.items.length} richtig`} <span aria-hidden="true">→</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      <div className="st-review__actions">
+        <Button onClick={onNew}>Neue Sitzung</Button>
+        <button type="button" className="er-link" onClick={() => navigate('profil')}>
+          Profil ansehen <span aria-hidden="true">→</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** What the finish wrote to the B1 profile: the examples, and the shared next step. */
+function SavedToProfile({ learning }: { learning: NonNullable<StudioTurn['learning']> }) {
+  const step = learning.nextStep;
+  return (
+    <div className="st-saved" aria-label="Im Profil gespeichert">
+      <h3 className="er-label">Im Profil gespeichert</h3>
+      {learning.evidence.length > 0 ? (
+        <ul className="st-saved__list">
+          {learning.evidence.map((e, i) => (
+            <li key={i}>
+              <span lang="de" className="st-saved__example">
+                {e.example}
+              </span>
+              <span className="st-caption">
+                {e.label} · {e.outcome === 'correct' ? 'richtig' : e.outcome === 'partly' ? 'teilweise' : 'falsch'} ·{' '}
+                {e.help ? 'mit Hilfe' : 'ohne Hilfe'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="st-caption">Keine B1-Fähigkeit geprüft · Fähigkeiten unverändert</p>
+      )}
+      {step && (
+        <p className="st-saved__next">
+          <strong>Als Nächstes:</strong> {step.activity === 'stimme' ? 'Im Gespräch anwenden' : 'Im Studio üben'} · {step.short ?? step.label}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Event({ children, tick = false }: { children: ReactNode; tick?: boolean }) {
+  return (
+    <div className="st-event">
+      <span className="st-event__text">
+        {tick && (
+          <span className="st-event__icon" aria-hidden="true">
+            ✓
+          </span>
+        )}
+        {children}
+      </span>
+    </div>
   );
 }
 
 function CoachMessage({ children, active = false }: { children: ReactNode; active?: boolean }) {
   return (
     <article className={`st-msg st-msg--coach${active ? ' st-msg--active' : ''}`}>
-      <span className="st-avatar" aria-hidden="true">
-        C
-      </span>
       <div className="st-msg__body">
-        <span className="st-msg__who">Coach</span>
+        <span className="er-visually-hidden">Coach:</span>
         <div className="st-msg__content">{children}</div>
       </div>
     </article>

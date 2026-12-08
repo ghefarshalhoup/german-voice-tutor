@@ -101,8 +101,31 @@ CALL_LANGUAGE = (
     "Du führst ein entspanntes Telefongespräch auf Deutsch mit jemandem, der Deutsch lernt. "
     "Sprich nur Deutsch. Halte deine Antworten kurz, meist ein bis drei Sätze, wie in einem "
     "echten Gespräch. Lass Pausen zu: wenn der Lernende überlegt, warte, statt sofort "
-    "weiterzureden. Begrüße ihn zu Beginn kurz und frag, worüber er sprechen möchte."
+    "weiterzureden."
 )
+
+# The learner is at B1 in every call.
+CALL_LEVEL = (
+    "Niveau: Der Lernende ist auf B1. Sprich klares B1-Deutsch: kurze Sätze, Alltagswörter, "
+    "normales Tempo. Wenn er etwas nicht versteht, sag es einfacher, statt ins Englische zu wechseln."
+)
+
+# Free call: the learner picks the topic, and the coach follows it.
+CALL_FREE = (
+    "Thema: frei. Begrüße ihn zu Beginn kurz und frag, worüber er sprechen möchte. Bleib bei "
+    "dem Thema, das er wählt, und lenk nicht auf Grammatik."
+)
+
+
+def call_guided(brief: dict[str, str]) -> str:
+    """Guided call opened from Profil: a role, a speaking goal and a first question for one B1
+    subskill (from b1_index.json). The coach never names the grammar or supplies the form."""
+    return (
+        f"Rolle: {brief['rolle']}\n"
+        f"Ziel: {brief['ziel']} Wenn er die Form selbst benutzt, reagier inhaltlich darauf, nicht "
+        "mit Lob für die Grammatik. Fehler korrigierst du so, wie es die Art der Korrektur unten sagt.\n"
+        f"Einstieg: Begrüße ihn kurz. {brief['einstieg']}"
+    )
 
 # Accent steering. One constant so it is easy to remove if it sounds forced.
 CALL_ACCENT = (
@@ -115,9 +138,23 @@ CALL_ACCENT = (
 CALL_VOICES: dict[str, str] = {"weiblich": "marin", "maennlich": "cedar"}
 DEFAULT_CALL_VOICE = "weiblich"
 
-# Semantic turn detection with low eagerness: the model waits until the learner seems
-# finished, so a thinking pause does not count as the end of a turn.
-CALL_TURN_DETECTION: dict[str, str] = {"type": "semantic_vad", "eagerness": "low"}
+# Semantic turn detection: the model judges from the words and the voice whether the learner
+# has finished. Eagerness sets how long it waits: low up to ~8 s (felt slow, no flow), medium
+# ~4 s, high ~2 s, auto = medium. Set it with REALTIME_EAGERNESS in .env.local; default medium.
+# interrupt_response False: a sound from the learner no longer cuts the coach off on its own.
+# The browser stops the coach only when the learner keeps talking (tutorSession.ts, barge-in),
+# so a "mhm", a cough or the coach's own echo does not interrupt.
+CALL_EAGERNESS = ("low", "medium", "high", "auto")
+DEFAULT_CALL_EAGERNESS = "medium"
+
+
+def call_eagerness() -> str:
+    value = (os.environ.get("REALTIME_EAGERNESS") or "").strip().lower()
+    return value if value in CALL_EAGERNESS else DEFAULT_CALL_EAGERNESS
+
+
+def call_turn_detection() -> dict[str, Any]:
+    return {"type": "semantic_vad", "eagerness": call_eagerness(), "interrupt_response": False}
 
 CALL_MOODS: dict[str, dict[str, str]] = {
     "locker": {
@@ -180,11 +217,16 @@ CALL_WRAP_UP_NOTE = (
 )
 
 
-def call_prompt(mood: str, length: int) -> str:
-    """The whole prompt for a mood call (the save_phrase tool note is added by realtime.py)."""
+def call_prompt(mood: str, length: int, target: str | None = None) -> str:
+    """The whole prompt for a mood call (the save_phrase tool note is added by realtime.py).
+    With a target (a B1 subskill id) the call is guided practice for it; without, it is free."""
+    import learning  # local: learning reads b1_index.json; coach stays importable on its own
+
     m = CALL_MOODS[mood]
+    brief = learning.call_brief(target) if target else None
+    focus = call_guided(brief) if brief else CALL_FREE
     return "\n\n".join(
-        (CALL_LANGUAGE, CALL_ACCENT, m["style"], m["correction"], CALL_LENGTHS[length], CALL_TIME_NOTE)
+        (CALL_LANGUAGE, CALL_LEVEL, focus, CALL_ACCENT, m["style"], m["correction"], CALL_LENGTHS[length], CALL_TIME_NOTE)
     )
 
 

@@ -135,8 +135,11 @@ channel.server({ type: 'conversation.item.input_audio_transcription.completed', 
 
 // 3. The learner interrupts mid-reply
 channel.server({ type: 'input_audio_buffer.speech_started', item_id: 'u2' });
-check('interruption: listening again mid-reply', session.getStatus() === 'listening');
+// A sound alone does not take the floor (barge-in, see barge-in-harness.mts): the coach is
+// still speaking until its audio is cut.
+check('interruption: the coach keeps the floor at the first sound', session.getStatus() === 'speaking', session.getStatus());
 channel.server({ type: 'output_audio_buffer.cleared' });
+check('interruption: listening once the coach is cut off', session.getStatus() === 'listening', session.getStatus());
 channel.server({ type: 'response.done', response: { status: 'cancelled', output: [] } });
 channel.server({ type: 'input_audio_buffer.speech_stopped', item_id: 'u2' });
 channel.server({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'u2', transcript: "Speichere bitte den Ausdruck 'Das kommt darauf an'." });

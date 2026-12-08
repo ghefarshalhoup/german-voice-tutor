@@ -1,6 +1,38 @@
-/** Shared pieces for the Milestone 2 screens. Styling lives in styles/app.css (tokens only). */
+/** Shared pieces for the screens. Styling lives in styles/app.css (tokens only). */
 
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { Route } from './router';
+
+const SECTIONS: ReadonlyArray<{ id: Route; label: string }> = [
+  { id: 'studio', label: 'Studio' },
+  { id: 'stimme', label: 'Stimme' },
+  { id: 'profil', label: 'Profil' },
+];
+
+/**
+ * The bar on top of every screen: the wordmark (back to Home) and the three sections. During a
+ * call the sections step aside (see CallScreen), so a stray click cannot end the call.
+ */
+export function AppBar({ route }: { route: Route }) {
+  return (
+    <header className="er-appbar">
+      <a href="#/" className="er-appbar__brand" aria-label="einfach reden, Startseite">
+        <span className="er-appbar__mark" aria-hidden="true">
+          e
+        </span>
+        einfach reden
+      </a>
+      <nav className="er-appbar__nav" aria-label="Bereiche">
+        {SECTIONS.map((s) => (
+          <a key={s.id} href={`#/${s.id}`} className="er-appbar__link" aria-current={route === s.id ? 'page' : undefined}>
+            {s.label}
+          </a>
+        ))}
+      </nav>
+      <span className="er-appbar__end" aria-hidden="true" />
+    </header>
+  );
+}
 
 export function Card({ className = '', children, label }: { className?: string; children: ReactNode; label?: string }) {
   return (
@@ -66,6 +98,16 @@ export function MicIcon({ off = false }: { off?: boolean }) {
       <rect x="9" y="3" width="6" height="11" rx="3" />
       <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
       {off && <path d="M4 4l16 16" />}
+    </svg>
+  );
+}
+
+/** A worksheet with ticked lines: the Studio. */
+export function SheetIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect x="4.5" y="3" width="15" height="18" rx="2.5" />
+      <path d="M8 8.5l1.5 1.5L12 7.5M8 14.5l1.5 1.5 2.5-2.5M14.5 9h2M14.5 15h2" />
     </svg>
   );
 }

@@ -161,9 +161,11 @@ class MoodLengthSessionTest(unittest.TestCase):
         self.assertTrue(prompt.startswith(coach.call_prompt("locker", 5)))
         for part in (coach.CALL_LANGUAGE, coach.CALL_ACCENT, coach.CALL_TIME_NOTE):
             self.assertIn(part, prompt)
-        # no character, situation, level, scene opener or memory
+        # B1 level and a free topic; no character, situation, scene opener or memory
+        self.assertIn(coach.CALL_LEVEL, prompt)
+        self.assertIn(coach.CALL_FREE, prompt)
         self.assertNotIn("MEMORY-NOTE-MARKER", prompt)
-        for leftover in ("Nachbar", "Späti", "B1", "telefoniert", "Szene"):
+        for leftover in ("Nachbar", "Späti", "telefoniert", "Szene", "Rolle:"):
             self.assertNotIn(leftover, prompt)
 
     def test_voice_gender_picks_the_voice(self) -> None:
@@ -184,15 +186,26 @@ class MoodLengthSessionTest(unittest.TestCase):
             self.assertIn(line, session["instructions"])
 
     def test_mood_call_waits_for_pauses_with_semantic_vad(self) -> None:
-        _, session = self.session_for("streng", 15)
+        with patch.dict(os.environ, {"REALTIME_EAGERNESS": ""}):
+            _, session = self.session_for("streng", 15)
+        # A sound from the learner does not cut the coach off by itself: the browser decides.
         self.assertEqual(
-            session["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "low"}
+            session["audio"]["input"]["turn_detection"],
+            {"type": "semantic_vad", "eagerness": "medium", "interrupt_response": False},
         )
+        for value, expected in (("high", "high"), ("LOW", "low"), ("auto", "auto"), ("fast", "medium")):
+            with patch.dict(os.environ, {"REALTIME_EAGERNESS": value}):
+                _, session = self.session_for("streng", 15)
+            self.assertEqual(session["audio"]["input"]["turn_detection"]["eagerness"], expected)
         self.assertEqual(
             session["audio"]["input"]["transcription"],
             {"model": realtime.settings()["transcribeModel"], "language": "de"},
         )
-        self.assertNotIn("noise_reduction", session["audio"]["input"])
+
+    def test_mood_call_filters_noise_before_turn_detection(self) -> None:
+        with patch.dict(os.environ, {"REALTIME_NOISE_REDUCTION": ""}):
+            _, session = self.session_for("locker", 5)
+        self.assertEqual(session["audio"]["input"]["noise_reduction"], {"type": "far_field"})
 
     def test_invalid_mood_or_length_and_prompt_text_are_rejected(self) -> None:
         for body, status in (

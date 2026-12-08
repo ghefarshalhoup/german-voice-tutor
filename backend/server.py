@@ -45,6 +45,7 @@ load_dotenv(_BACKEND / ".env.local")
 load_dotenv(_BACKEND / ".env")
 
 import coach  # noqa: E402
+import learning  # noqa: E402
 import phrase_bank  # noqa: E402
 import realtime  # noqa: E402
 import studio  # noqa: E402
@@ -773,6 +774,8 @@ class VoiceTokenRequest(BaseModel):
     mood: Optional[CallMood] = None  # Milestone 2 call: tone, corrections, initiative
     length: Optional[CallLength] = None  # Milestone 2 call: minutes
     voiceGender: Optional[VoiceGender] = None  # Milestone 2 call: weiblich -> marin, maennlich -> cedar
+    # Mood call opened from Profil: guided speaking practice for this B1 subskill.
+    target: Optional[str] = Field(default=None, max_length=80)
 
 
 class VoiceTokenResponse(BaseModel):
@@ -799,8 +802,8 @@ def _is_mood_call(req: VoiceTokenRequest) -> bool:
     if (req.mood is None) != (req.length is None):
         raise HTTPException(status_code=400, detail="mood and length must be sent together")
     if req.mood is None:
-        if req.voiceGender is not None:
-            raise HTTPException(status_code=400, detail="voiceGender needs mood and length")
+        if req.voiceGender is not None or req.target is not None:
+            raise HTTPException(status_code=400, detail="voiceGender and target need mood and length")
         return False
     if req.promptMode != "default" or any(
         (v or "").strip() for v in (req.preparedContext, req.extraRuntimeInstructions, req.finalPrompt)
@@ -941,9 +944,9 @@ def realtime_session(req: VoiceTokenRequest):
     cfg = realtime.settings()
     if _is_mood_call(req):
         assert req.mood is not None and req.length is not None
-        prompt = coach.call_prompt(req.mood, req.length)
+        prompt = coach.call_prompt(req.mood, req.length, _validated_target(req.target))
         voice = coach.call_voice(req.voiceGender)
-        turn_detection: Optional[dict[str, Any]] = dict(coach.CALL_TURN_DETECTION)
+        turn_detection: Optional[dict[str, Any]] = coach.call_turn_detection()
         opener = ""
     else:
         s = _validated_session(req)
@@ -957,6 +960,7 @@ def realtime_session(req: VoiceTokenRequest):
         voice=voice,
         transcribe_model=cfg["transcribeModel"],
         turn_detection=turn_detection,
+        noise_reduction=cfg["noiseReduction"],
     )
     try:
         secret = realtime.create_client_secret(session)
@@ -1059,6 +1063,10 @@ class RueckblickRequest(BaseModel):
     mood: CallMood
     length: CallLength
     messages: list[TutorFeedbackMessage] = Field(max_length=400)
+    # One id per call, made by the browser: a retry with the same id never records twice.
+    callId: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    # Guided call opened from Profil: the B1 subskill it practised. None for a free call.
+    target: Optional[str] = Field(default=None, max_length=80)
 
 
 class RueckblickResponse(BaseModel):
@@ -1066,23 +1074,65 @@ class RueckblickResponse(BaseModel):
     corrections: list[TutorCorrection] = Field(default_factory=list)
     oneBigWin: str = ""
     levelEstimate: str = ""
+    # True only after the call was written to the B1 profile (or had been already).
+    profileSaved: bool = False
+    # What this call added to the B1 profile; empty means every skill stayed as it was.
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    nextStep: Optional[dict[str, Any]] = None
+
+
+def _call_title(target: Optional[str]) -> str:
+    if target:
+        return f"Gespräch · {learning.SUBSKILLS[target]['label']}"
+    return "Freies Gespräch"
 
 
 @app.post("/api/rueckblick", response_model=RueckblickResponse)
 def rueckblick(req: RueckblickRequest):
-    """The same feedback model and system prompt as the original screen, but the message
-    carries only the mood's feedback style and the transcript (no scenario, character or
-    level), and tutor_memory.save_character_note is never called: nothing is stored."""
+    """The same feedback model and system prompt as the original screen (the message carries
+    only the mood's feedback style and the transcript), and tutor_memory.save_character_note is
+    never called. With a callId the call is also saved to the B1 profile: the evidence model
+    proposes learner quotes, learning.verify_call_evidence keeps only real, matching ones, and
+    learning.record_session stores them once per callId."""
+    target = _validated_target(req.target)
+    if req.callId:
+        old = learning.find_session(req.callId)
+        if old is not None:
+            replay = dict(old.get("rueckblick") or {"tooShort": True})
+            summary = _learning_summary(learning.record_session(req.callId, "stimme", []))
+            return RueckblickResponse(**replay, profileSaved=True, evidence=summary["evidence"], nextStep=summary["nextStep"])
+    messages = [m.model_dump() for m in req.messages]
+    mode = "guided" if target else "free"
     if not _has_learner_message(req.messages):
-        return RueckblickResponse(tooShort=True)
-    transcript = _format_tutor_feedback_transcript(req.messages)
-    message = _call_feedback_user_message(coach.CALL_MOODS[req.mood]["feedback_style"], transcript)
-    result = _run_feedback_model(get_openai_client(), message)
-    return RueckblickResponse(
-        corrections=result.corrections,
-        oneBigWin=result.one_big_win,
-        levelEstimate=result.level_estimate,
+        response = RueckblickResponse(tooShort=True)
+        observations: list[dict[str, Any]] = []
+    else:
+        client = get_openai_client()
+        transcript = _format_tutor_feedback_transcript(req.messages)
+        message = _call_feedback_user_message(coach.CALL_MOODS[req.mood]["feedback_style"], transcript)
+        result = _run_feedback_model(client, message)
+        response = RueckblickResponse(
+            corrections=result.corrections,
+            oneBigWin=result.one_big_win,
+            levelEstimate=result.level_estimate,
+        )
+        if not req.callId:
+            return response
+        try:
+            candidates = learning.extract_call_candidates(client, messages)
+        except Exception as exc:  # the feedback is still shown; profileSaved stays False
+            _agent_log.warning("call evidence failed: %s", exc)
+            return response
+        observations = learning.verify_call_evidence(candidates, messages)
+    if not req.callId:
+        return response
+    stored = response.model_dump(include={"tooShort", "corrections", "oneBigWin", "levelEstimate"})
+    saved = learning.record_session(
+        req.callId, "stimme", observations, mode=mode, target=target,
+        title=_call_title(target), extra={"rueckblick": stored},
     )
+    summary = _learning_summary(saved)
+    return response.model_copy(update={"profileSaved": True, "evidence": summary["evidence"], "nextStep": summary["nextStep"]})
 
 
 # ---------------------------------------------------------------------------
@@ -1102,12 +1152,45 @@ class StudioRequest(BaseModel):
     # Set only by the "Sitzung beenden" button: this turn ends the session. The same id on a
     # retry never saves the session twice.
     finishId: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    # The language of the coach's explanations (the DE/EN switch). Exercises stay German.
+    feedbackLanguage: studio.FeedbackLanguage = "en"
+    # Opened from Profil: the B1 subskill this session is for (an id from b1_index.json).
+    target: Optional[str] = Field(default=None, max_length=80)
 
 
 class StudioResponse(BaseModel):
     reply: studio.StudioReply
     raw: str  # the reply as JSON text, which the browser sends back as the assistant turn
     profileSaved: bool = False
+    # On a finish: what went into the B1 profile (evidence and the shared next step).
+    learning: Optional[dict[str, Any]] = None
+
+
+def _validated_target(target: Optional[str]) -> Optional[str]:
+    if target is None:
+        return None
+    if target not in learning.SUBSKILLS:
+        raise HTTPException(status_code=400, detail=f"unknown subskill: {target}")
+    return target
+
+
+def _learning_summary(saved: dict[str, Any]) -> dict[str, Any]:
+    """What the browser shows after a save: the evidence of this session and the next step."""
+    return {
+        "replayed": saved["replayed"],
+        "evidence": [
+            {
+                "subskill": e["subskill"],
+                "label": learning.SUBSKILLS[e["subskill"]]["label"],
+                "example": e["example"],
+                "channel": e["channel"],
+                "outcome": e["outcome"],
+                "help": e["help"],
+            }
+            for e in saved["evidence"]
+        ],
+        "nextStep": learning._with_labels(saved["next_step"]),
+    }
 
 
 @app.post("/api/studio", response_model=StudioResponse)
@@ -1121,16 +1204,28 @@ def studio_turn(req: StudioRequest):
     for m in req.messages:
         if m.role == "user" and len(m.content) > studio.STUDIO_MAX_USER_CHARS:
             raise HTTPException(status_code=400, detail="a learner message is too long")
+    target = _validated_target(req.target)
     client = get_openai_client()
     try:
-        reply, saved = studio.run_turn(client, [m.model_dump() for m in req.messages], finish_id=req.finishId)
+        reply, saved = studio.run_turn(
+            client,
+            [m.model_dump() for m in req.messages],
+            finish_id=req.finishId,
+            feedback_language=req.feedbackLanguage,
+            target=target,
+        )
     except studio.StudioError as exc:
         _agent_log.warning("studio: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception as exc:  # the SDK raises many types; the browser only needs "it failed"
         _agent_log.warning("studio: model call failed: %s", exc)
         raise HTTPException(status_code=502, detail="the coach is not reachable right now")
-    return StudioResponse(reply=reply, raw=reply.model_dump_json(), profileSaved=saved is not None)
+    return StudioResponse(
+        reply=reply,
+        raw=reply.model_dump_json(),
+        profileSaved=saved is not None,
+        learning=_learning_summary(saved["learning"]) if saved else None,
+    )
 
 
 @app.get("/api/studio/profile")
@@ -1139,11 +1234,17 @@ def studio_profile():
     return studio.load_profile() or {}
 
 
+@app.get("/api/learning")
+def learning_overview():
+    """The B1 profile: the shared next step, the index with statuses and evidence, sessions."""
+    return learning.overview()
+
+
 @app.post("/api/studio/profile/reset")
 def studio_profile_reset():
-    """Profil zurücksetzen: the next Studio session starts as a new learner. The old profile
-    stays on disk as a backup; saved phrases are not touched."""
-    return {"ok": True, "backup": studio.reset_profile()}
+    """Profil zurücksetzen: the next Studio session starts as a new learner. The old profile and
+    the B1 evidence stay on disk as backups; saved phrases are not touched."""
+    return {"ok": True, "backup": studio.reset_profile(), "learningBackup": learning.reset()}
 
 
 if __name__ == "__main__":

@@ -91,6 +91,8 @@ export interface SessionOptions {
   length?: 5 | 10 | 15;
   /** Milestone 2 call: which of the two voices speaks (fixed for the whole call). */
   voiceGender?: 'weiblich' | 'maennlich';
+  /** Guided call opened from Profil: the B1 subskill (the server adds its role and goal). */
+  target?: string;
 }
 
 /** Speech loudness 0..1 for each side, for a ripple that follows the voice. */
@@ -122,6 +124,21 @@ const FAREWELL_TIMEOUT_MS = 8000;
 const AUDIO_TAIL_MS = 600;
 const TOOL_WRITE_ATTEMPTS = 2;
 
+/**
+ * Barge-in. A mood call sets interrupt_response false, so the server no longer cuts the coach
+ * off at any sound. When the server hears the learner start while the coach is talking, the
+ * browser listens to its own microphone: only if the learner keeps talking (about half a second
+ * of voice within a second and a half) does it stop the coach. A "mhm", a cough or a bit of the
+ * coach's own echo stays below that and the coach goes on.
+ */
+const BARGE_IN_TICK_MS = 50;
+const BARGE_IN_VOICED_MS = 500;
+const BARGE_IN_WINDOW_MS = 1500;
+/** Mic level (see levelOf) above which a tick counts as voice: about RMS 0.02. */
+const BARGE_IN_VOICE_LEVEL = 0.12;
+/** Played audio is measured by the clock; stay a little under it so truncate never overshoots. */
+const TRUNCATE_MARGIN_MS = 250;
+
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -149,6 +166,14 @@ export class TutorSession {
   private audioNodes: AudioNode[] = [];
   private levelBuffer: Float32Array<ArrayBuffer> | null = null;
   private readonly audioLog = new AudioEventLog();
+  /** The coach's current audio item and when its sound started, for truncate on barge-in. */
+  private audioItemId: string | null = null;
+  private audioStartedAt = 0;
+  private bargeInTimer: number | null = null;
+  /** Between the server's speech_started and speech_stopped for the learner. */
+  private learnerSpeaking = false;
+  /** Client events whose error is expected and harmless (a truncate that raced the audio). */
+  private quietEventIds = new Set<string>();
 
   constructor(
     private readonly audioCtx: AudioContext,
@@ -336,6 +361,7 @@ export class TutorSession {
   /** Close the call and release the microphone. Safe to call more than once. */
   dispose(): void {
     this.disposed = true;
+    this.stopBargeInWatch();
     try {
       this.channel?.close();
     } catch {
@@ -379,11 +405,17 @@ export class TutorSession {
         this.audioLog.add('speech_started', this.audioPlaying, event.item_id);
         // Hold the learner's place in the transcript; the text arrives a little later.
         if (event.item_id) this.placeholder('user', event.item_id);
-        this.setStatus('listening');
+        this.learnerSpeaking = true;
+        // While the coach is audible it keeps the floor until the learner really takes it.
+        if (this.audioPlaying) this.watchForBargeIn();
+        else this.setStatus('listening');
         break;
       case 'input_audio_buffer.speech_stopped':
         this.audioLog.add('speech_stopped', this.audioPlaying, event.item_id);
-        this.setStatus('thinking');
+        this.learnerSpeaking = false;
+        this.stopBargeInWatch();
+        // A short sound while the coach talked did not take the floor: the coach is still speaking.
+        if (!this.audioPlaying) this.setStatus('thinking');
         break;
 
       case 'conversation.item.input_audio_transcription.delta': {
@@ -400,11 +432,15 @@ export class TutorSession {
       case 'response.created':
         this.audioLog.add('response.started', this.audioPlaying, event.response?.id);
         this.responseActive = true;
+        this.audioItemId = null;
         break;
       case 'response.output_audio_transcript.delta': {
         // Take the partner's place in the transcript at the first word, so a reply that the
         // learner interrupts still sits before the learner's next turn.
-        if (event.item_id) this.placeholder('assistant', event.item_id);
+        if (event.item_id) {
+          this.placeholder('assistant', event.item_id);
+          this.audioItemId = event.item_id;
+        }
         const text = (this.assistantDrafts.get(event.item_id) ?? '') + (event.delta ?? '');
         this.assistantDrafts.set(event.item_id, text);
         if (text.trim()) this.emitSubtitle({ who: 'partner', text: text.trim(), partial: true });
@@ -419,16 +455,21 @@ export class TutorSession {
       case 'output_audio_buffer.started':
         this.audioLog.add('tutor_audio.started', this.audioPlaying);
         this.audioPlaying = true;
+        this.audioStartedAt = Date.now();
+        // The reply began while the learner was still talking: they can still take the floor.
+        if (this.learnerSpeaking) this.watchForBargeIn();
         if (this.status !== 'listening') this.setStatus('speaking');
         break;
       case 'output_audio_buffer.stopped':
-      case 'output_audio_buffer.cleared': // the learner interrupted
+      case 'output_audio_buffer.cleared': // the learner interrupted (barge-in, or the server's VAD)
         this.audioLog.add(
           event.type === 'output_audio_buffer.cleared' ? 'tutor_audio.cleared (interrupted)' : 'tutor_audio.stopped',
           this.audioPlaying,
         );
         this.audioPlaying = false;
-        if (this.status === 'speaking') this.setStatus('ready');
+        this.stopBargeInWatch();
+        if (this.learnerSpeaking) this.setStatus('listening');
+        else if (this.status === 'speaking') this.setStatus('ready');
         break;
 
       case 'response.function_call_arguments.done':
@@ -460,11 +501,70 @@ export class TutorSession {
 
       case 'error': {
         const msg = event.error?.message ?? 'Realtime error';
+        // A barge-in's cancel or truncate that raced the end of the reply is harmless too.
+        if (event.error?.event_id && this.quietEventIds.delete(event.error.event_id)) {
+          this.audioLog.add('error.ignored', this.audioPlaying, event.error?.code ?? msg);
+          break;
+        }
         // A response.create that raced an active response is harmless; anything else is shown.
         if (event.error?.code !== 'conversation_already_has_active_response') this.emitError(msg);
         break;
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Barge-in
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The learner started while the coach is audible. Sample the microphone every tick; once
+   * there is BARGE_IN_VOICED_MS of voice within the last BARGE_IN_WINDOW_MS, stop the coach.
+   * The watch ends at speech_stopped, when the coach falls silent, or at the barge-in.
+   */
+  private watchForBargeIn(): void {
+    if (this.bargeInTimer !== null) return;
+    this.audioLog.add('barge_in.watch', this.audioPlaying);
+    const windowTicks = Math.round(BARGE_IN_WINDOW_MS / BARGE_IN_TICK_MS);
+    const neededTicks = Math.round(BARGE_IN_VOICED_MS / BARGE_IN_TICK_MS);
+    const recent: boolean[] = [];
+    const tick = () => {
+      this.bargeInTimer = null;
+      if (!this.isOpen() || !this.audioPlaying) return;
+      recent.push(!this.muted && this.levelOf(this.analysers.you) >= BARGE_IN_VOICE_LEVEL);
+      if (recent.length > windowTicks) recent.shift();
+      if (recent.filter(Boolean).length >= neededTicks) return this.bargeIn();
+      this.bargeInTimer = window.setTimeout(tick, BARGE_IN_TICK_MS);
+    };
+    this.bargeInTimer = window.setTimeout(tick, BARGE_IN_TICK_MS);
+  }
+
+  private stopBargeInWatch(): void {
+    if (this.bargeInTimer === null) return;
+    window.clearTimeout(this.bargeInTimer);
+    this.bargeInTimer = null;
+  }
+
+  /** Stop the coach: end the reply, cut its audio, and tell the server how much was heard. */
+  private bargeIn(): void {
+    this.audioLog.add('barge_in', this.audioPlaying, this.audioItemId ?? undefined);
+    const quiet = (type: string) => {
+      const id = `${type}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      this.quietEventIds.add(id);
+      return id;
+    };
+    if (this.responseActive) this.send({ type: 'response.cancel', event_id: quiet('cancel') });
+    this.send({ type: 'output_audio_buffer.clear', event_id: quiet('clear') });
+    if (this.audioItemId) {
+      this.send({
+        type: 'conversation.item.truncate',
+        event_id: quiet('truncate'),
+        item_id: this.audioItemId,
+        content_index: 0,
+        audio_end_ms: Math.max(0, Date.now() - this.audioStartedAt - TRUNCATE_MARGIN_MS),
+      });
+    }
+    this.setStatus('listening');
   }
 
   // ---------------------------------------------------------------------------
