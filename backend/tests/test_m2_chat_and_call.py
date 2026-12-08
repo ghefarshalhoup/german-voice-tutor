@@ -161,9 +161,11 @@ class MoodLengthSessionTest(unittest.TestCase):
         self.assertTrue(prompt.startswith(coach.call_prompt("locker", 5)))
         for part in (coach.CALL_LANGUAGE, coach.CALL_ACCENT, coach.CALL_TIME_NOTE):
             self.assertIn(part, prompt)
-        # no character, situation, level, scene opener or memory
+        # B1 level and a free topic; no character, situation, scene opener or memory
+        self.assertIn(coach.CALL_LEVEL, prompt)
+        self.assertIn(coach.CALL_FREE, prompt)
         self.assertNotIn("MEMORY-NOTE-MARKER", prompt)
-        for leftover in ("Nachbar", "Späti", "B1", "telefoniert", "Szene"):
+        for leftover in ("Nachbar", "Späti", "telefoniert", "Szene", "Rolle:"):
             self.assertNotIn(leftover, prompt)
 
     def test_voice_gender_picks_the_voice(self) -> None:

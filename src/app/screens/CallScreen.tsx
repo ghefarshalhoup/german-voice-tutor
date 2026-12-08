@@ -30,6 +30,8 @@ interface Props {
   mood: Mood;
   length: CallLength;
   voiceGender: VoiceGender;
+  /** Guided call: the B1 subskill from Profil. Null or absent: a free call. */
+  target?: string | null;
   audioCtx: AudioContext;
   onEnd: (messages: ReadonlyArray<ChatMessage>, saved: ReadonlyArray<SavedPhrase>) => void;
   onRetry: () => void;
@@ -61,7 +63,7 @@ const formatClock = (seconds: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry, onCancel }: Props) {
+export function CallScreen({ mood, length, voiceGender, target = null, audioCtx, onEnd, onRetry, onCancel }: Props) {
   const sessionRef = useRef<TutorSession | null>(null);
   const [status, setStatus] = useState<ConversationStatus>('loading');
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -89,7 +91,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
   // ---------------------------------------------------------------- session lifecycle
 
   useEffect(() => {
-    const session = new TutorSession(audioCtx, {}, { mood, length, voiceGender });
+    const session = new TutorSession(audioCtx, {}, { mood, length, voiceGender, ...(target ? { target } : {}) });
     sessionRef.current = session;
     const unsubscribe = session.subscribeEvents((event: SessionEvent) => {
       switch (event.type) {
@@ -143,7 +145,7 @@ export function CallScreen({ mood, length, voiceGender, audioCtx, onEnd, onRetry
       session.dispose(); // closes data channel + peer connection, stops every track and the audio
       sessionRef.current = null;
     };
-  }, [audioCtx, mood, length, voiceGender]);
+  }, [audioCtx, mood, length, voiceGender, target]);
 
   const hangUp = () => {
     if (ended.current) return;

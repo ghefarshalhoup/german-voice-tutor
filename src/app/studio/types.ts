@@ -1,5 +1,7 @@
 /** The Studio reply format. Mirrors backend/studio.py (StudioReply). */
 
+import type { NextStep, SavedEvidence } from '../api';
+
 export interface ScoreRow {
   label: string;
   correct: number;
@@ -46,8 +48,8 @@ export type Block =
     };
 
 export type Item =
-  | { kind: 'choice'; id: string; prompt: string; options: string[]; hint?: string | null }
-  | { kind: 'gaps'; id: string; prompt: string; fields: string[]; hint?: string | null }
+  | { kind: 'choice'; id: string; prompt: string; options: string[]; hint?: string | null; skill?: string | null }
+  | { kind: 'gaps'; id: string; prompt: string; fields: string[]; hint?: string | null; skill?: string | null }
   | {
       kind: 'free_text';
       id: string;
@@ -55,6 +57,7 @@ export type Item =
       bullets: string[];
       placeholder?: string | null;
       hint?: string | null;
+      skill?: string | null;
     };
 
 export interface Exercise {
@@ -70,6 +73,8 @@ export interface ItemResult {
   /** How the answer should read: an option, gap fields joined with " · ", or corrected text. */
   solution?: string | null;
   note?: string | null;
+  /** The coach's chat gave this answer away: guided practice, not independent use. */
+  assisted?: boolean;
 }
 
 /** Two short lines for the top of a graded worksheet. */
@@ -78,8 +83,18 @@ export interface ResultSummary {
   practise: string;
 }
 
+/** The coach's offer before the worksheet opens; the learner can change it, then Starten. */
+export interface Plan {
+  subskill?: string | null;
+  topic: string;
+  style: 'choice' | 'gaps' | 'free_text' | 'mixed';
+  items: number;
+  minutes: number;
+}
+
 export interface StudioReply {
   chat: Block[];
+  plan?: Plan | null;
   exercise: Exercise | null;
   /** Only in a reply that grades answers. Older saved replies have no such field. */
   results?: ItemResult[] | null;
@@ -93,6 +108,8 @@ export interface StudioResponse {
   reply: StudioReply;
   raw: string;
   profileSaved: boolean;
+  /** On a finish: what went into the B1 profile. */
+  learning?: { replayed: boolean; evidence: SavedEvidence[]; nextStep: NextStep | null } | null;
 }
 
 /** One turn of the conversation as the server needs it; `display` is what the chat shows. */
@@ -105,6 +122,8 @@ export interface StudioTurn {
   finishId?: string;
   /** Coach turns: the server confirmed it wrote the learner profile with this reply. */
   profileSaved?: boolean;
+  /** Coach turns that finished a session: what the server wrote to the B1 profile. */
+  learning?: StudioResponse['learning'];
 }
 
 /** Answers per item id: one value per choice/free text, one per field for gaps. */

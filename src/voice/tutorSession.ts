@@ -91,6 +91,8 @@ export interface SessionOptions {
   length?: 5 | 10 | 15;
   /** Milestone 2 call: which of the two voices speaks (fixed for the whole call). */
   voiceGender?: 'weiblich' | 'maennlich';
+  /** Guided call opened from Profil: the B1 subskill (the server adds its role and goal). */
+  target?: string;
 }
 
 /** Speech loudness 0..1 for each side, for a ripple that follows the voice. */

@@ -1432,3 +1432,235 @@
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------- Profil: B1 loop */
+
+.pf-next__skill {
+  margin: 0;
+}
+
+.pf-next__short {
+  color: var(--color-muted);
+}
+
+.pf-next__reason {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--color-body);
+}
+
+.pf-next__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.pf-index__note {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.pf-area {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-area__label {
+  margin: var(--space-3) 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pf-index {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-skill--plain .pf-skill__label {
+  color: var(--color-body);
+  font-weight: var(--weight-regular, 400);
+}
+
+.pf-skill--open {
+  display: block;
+}
+
+.pf-detail__summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  cursor: pointer;
+  list-style: none;
+}
+
+.pf-detail__summary::-webkit-details-marker {
+  display: none;
+}
+
+.pf-detail__summary .pf-skill__label::after {
+  content: ' ▾';
+  color: var(--color-faint);
+  font-size: 12px;
+}
+
+.pf-detail:not([open]) .pf-detail__summary .pf-skill__label::after {
+  content: ' ▸';
+}
+
+.pf-subskills {
+  margin: var(--space-3) 0 0;
+  padding: 0 0 0 var(--space-4);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-left: 2px solid var(--color-hairline);
+}
+
+.pf-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pf-sub--focus .pf-sub__label::before {
+  content: '→ ';
+  color: var(--color-accent);
+}
+
+.pf-sub__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pf-sub__label {
+  color: var(--color-ink);
+  font-weight: var(--weight-medium);
+}
+
+.pf-sub__counts {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.pf-evidence {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-2);
+}
+
+.pf-ev {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+
+.pf-ev__channel {
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pf-ev--spoken .pf-ev__channel {
+  color: var(--color-success);
+}
+
+.pf-ev__example {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: var(--color-ink);
+}
+
+.pf-ev__meta {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.pf-status--untested::before { background: var(--st-slate, #9aa0a6); }
+.pf-status--building::before { background: var(--color-warning); }
+.pf-status--shown::before { background: var(--color-success); }
+.pf-status--confirmed::before { background: var(--color-accent); }
+
+.pf-calls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pf-call {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-hairline);
+  font-size: var(--text-small);
+}
+
+/* ---------------------------------------------------------------- Stimme: guided call, profile note */
+
+.er-stimme__guided {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.er-stimme__guided p {
+  margin: 0;
+}
+
+.er-profile-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-tint);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+
+.er-profile-note p,
+.er-profile-note h2 {
+  margin: 0;
+}
+
+.er-profile-note .er-link {
+  align-self: flex-start;
+}
+
+.er-profile-note__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.er-profile-note__list li {
+  display: flex;
+  flex-direction: column;
+}
+
+.er-profile-note__quote {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: var(--color-ink);
+}

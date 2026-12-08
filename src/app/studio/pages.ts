@@ -39,6 +39,12 @@ export interface Round {
 }
 
 export const ANSWERS_PREFIX = 'ANTWORTEN';
+/** The Starten button on the coach's plan: the worksheet may open only after this turn. */
+export const PLAN_PREFIX = 'PLAN ANGENOMMEN';
+
+export function isPlanTurn(turn: StudioTurn): boolean {
+  return turn.role === 'user' && turn.content.startsWith(PLAN_PREFIX);
+}
 
 export function isAnswersTurn(turn: StudioTurn): boolean {
   return turn.role === 'user' && turn.content.startsWith(ANSWERS_PREFIX);

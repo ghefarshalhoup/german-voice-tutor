@@ -4,10 +4,15 @@
  * The start screen is one button: "Gespräch starten". Mood, length and voice sit behind
  * "Einstellungen" and are remembered in localStorage, so most calls start with one click.
  * The call itself runs through TutorSession (src/voice/tutorSession.ts).
+ *
+ * Opened from Profil (#/stimme?skill=…) the call is guided practice for that B1 subskill: the
+ * server gives the coach a role, a goal and a first question, and the Rückblick looks for the
+ * learner's own uses of it. "Frei sprechen" turns it back into a free call (any topic, B1).
+ * Every call gets an id, so the Rückblick saves it to the profile once, even on a retry.
  */
 
 import { useEffect, useRef, useState } from 'react';
-import type { CallLength, Mood, VoiceGender } from '../api';
+import { fetchLearning, findSubskill, type CallLength, type Mood, type VoiceGender } from '../api';
 import { Button, Card, StillOrb } from '../ui';
 import type { ChatMessage, SavedPhrase } from '../../voice/tutorSession';
 import { CallScreen } from './CallScreen';
@@ -52,10 +57,19 @@ function loadSettings(): Settings {
 
 type Step =
   | { name: 'start' }
-  | { name: 'call'; attempt: number }
-  | { name: 'rueckblick'; messages: ReadonlyArray<ChatMessage>; saved: ReadonlyArray<SavedPhrase> };
+  | { name: 'call'; attempt: number; callId: string }
+  | { name: 'rueckblick'; messages: ReadonlyArray<ChatMessage>; saved: ReadonlyArray<SavedPhrase>; callId: string };
 
-export function StimmeFlow() {
+function newCallId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function StimmeFlow({ skill = null }: { skill?: string | null }) {
+  const [guided, setGuided] = useState(skill !== null);
+  const [skillLabel, setSkillLabel] = useState<string | null>(null);
+  const target = guided ? skill : null;
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>({ name: 'start' });
@@ -79,6 +93,13 @@ export function StimmeFlow() {
     [],
   );
 
+  useEffect(() => {
+    if (!skill) return;
+    fetchLearning()
+      .then((view) => setSkillLabel(findSubskill(view, skill)?.label ?? null))
+      .catch(() => setSkillLabel(null));
+  }, [skill]);
+
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setSettings((prev) => ({ ...prev, [key]: value }));
 
   const startCall = () => {
@@ -88,7 +109,7 @@ export function StimmeFlow() {
       audioCtx.current = new AudioCtor();
     }
     void audioCtx.current.resume().catch(() => undefined);
-    setStep((prev) => ({ name: 'call', attempt: prev.name === 'call' ? prev.attempt + 1 : 1 }));
+    setStep((prev) => ({ name: 'call', attempt: prev.name === 'call' ? prev.attempt + 1 : 1, callId: newCallId() }));
   };
 
   if (step.name === 'call' && audioCtx.current) {
@@ -98,10 +119,11 @@ export function StimmeFlow() {
         mood={mood}
         length={length}
         voiceGender={voiceGender}
+        target={target}
         audioCtx={audioCtx.current}
         onRetry={startCall}
         onCancel={() => setStep({ name: 'start' })}
-        onEnd={(messages, saved) => setStep({ name: 'rueckblick', messages, saved })}
+        onEnd={(messages, saved) => setStep({ name: 'rueckblick', messages, saved, callId: step.callId })}
       />
     );
   }
@@ -113,6 +135,9 @@ export function StimmeFlow() {
         length={length}
         messages={step.messages}
         saved={step.saved}
+        callId={step.callId}
+        target={target}
+        targetLabel={target ? skillLabel : null}
         onNewCall={() => setStep({ name: 'start' })}
       />
     );
@@ -129,13 +154,26 @@ export function StimmeFlow() {
 
       <div className="er-center er-grow" style={{ justifyContent: 'center' }}>
         <StillOrb />
-        <p className="er-lead">Deutsch sprechen, einfach so.</p>
+        {target ? (
+          <div className="er-stimme__guided">
+            <p className="er-label">Geführtes Gespräch</p>
+            <p className="er-lead">{skillLabel ?? 'B1-Übung'}</p>
+            <p className="er-muted">Der Coach gibt dir Gelegenheiten dafür, ohne es vorzusagen.</p>
+          </div>
+        ) : (
+          <p className="er-lead">Deutsch sprechen, einfach so.</p>
+        )}
         <p className="er-muted er-stimme__summary">
           {mood} · {length} Min · {voiceSummary}
         </p>
         <Button wide onClick={startCall}>
           Gespräch starten
         </Button>
+        {skill && (
+          <button type="button" className="er-link" onClick={() => setGuided((g) => !g)}>
+            {guided ? 'Stattdessen frei sprechen' : `Zurück zum geführten Gespräch`}
+          </button>
+        )}
         <button
           type="button"
           className="er-link"

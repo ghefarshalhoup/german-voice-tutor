@@ -3,7 +3,10 @@
  * suggestions. A switch at the top (Rückblick | Transkript) shows the whole conversation in
  * place of the corrections, and "Transkript herunterladen" saves it on the client. Phrases the
  * coach saved during the call are listed under the corrections, with a link to the Profil.
- * Nothing about the call is stored on the server.
+ *
+ * With a callId the server also saves the call to the B1 profile (once per id): the learner's own
+ * uses of a B1 subskill become spoken evidence. "Im Profil gespeichert" shows only when the server
+ * says it saved; a call with no such use is saved and leaves every skill unchanged.
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
@@ -17,6 +20,11 @@ interface Props {
   length: CallLength;
   messages: ReadonlyArray<ChatMessage>;
   saved?: ReadonlyArray<SavedPhrase>;
+  /** One per call: the server records it once, a retry replays the same result. */
+  callId?: string;
+  /** Guided call: the B1 subskill and its label. */
+  target?: string | null;
+  targetLabel?: string | null;
   onNewCall: () => void;
 }
 
@@ -51,7 +59,7 @@ function downloadTranscript(messages: ReadonlyArray<ChatMessage>, mood: Mood, le
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }: Props) {
+export function RueckblickCard({ mood, length, messages, saved = [], callId, target = null, targetLabel = null, onNewCall }: Props) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>('feedback');
@@ -63,7 +71,7 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
     setLoad({ state: 'loading' });
     // Timer: React's development double-mount cancels it, so the model is asked once.
     const timer = window.setTimeout(() => {
-      fetchRueckblick(mood, length, messages)
+      fetchRueckblick(mood, length, messages, callId, target)
         .then((data) => active && setLoad({ state: 'ready', data }))
         .catch(() => active && setLoad({ state: 'error' }));
     }, 0);
@@ -71,7 +79,7 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
       active = false;
       window.clearTimeout(timer);
     };
-  }, [mood, length, messages, attempt]);
+  }, [mood, length, messages, callId, target, attempt]);
 
   // Left/right arrows move between the two tabs, as in any tab list.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -89,6 +97,7 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
           <h1 className="er-title">Rückblick</h1>
           <span className="er-muted">
             {mood.charAt(0).toUpperCase() + mood.slice(1)} · {length} Min
+            {target ? ` · Geführt: ${targetLabel ?? target}` : ''}
           </span>
         </div>
         <div className="er-tabs" role="tablist" aria-label="Ansicht" onKeyDown={onTabKey}>
@@ -174,6 +183,8 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
               </>
             )}
 
+            {load.state === 'ready' && callId && <ProfileNote data={load.data} onRetry={() => setAttempt((n) => n + 1)} />}
+
             {saved.length > 0 && (
               <section className="er-saved" aria-labelledby="er-saved-title">
                 <h2 id="er-saved-title" className="er-label">
@@ -218,5 +229,52 @@ export function RueckblickCard({ mood, length, messages, saved = [], onNewCall }
         </div>
       </div>
     </Card>
+  );
+}
+
+/** What the call did to the B1 profile, as the server confirmed it. */
+function ProfileNote({ data, onRetry }: { data: Rueckblick; onRetry: () => void }) {
+  if (!data.profileSaved) {
+    return (
+      <div className="er-error er-profile-note" role="alert">
+        Noch nicht im Profil gespeichert.{' '}
+        <button type="button" className="er-link" onClick={onRetry}>
+          Erneut versuchen
+        </button>
+      </div>
+    );
+  }
+  const evidence = data.evidence ?? [];
+  const step = data.nextStep;
+  return (
+    <section className="er-profile-note" aria-labelledby="er-profile-note-title">
+      <h2 id="er-profile-note-title" className="er-label">
+        <span aria-hidden="true">✓ </span>Im Profil gespeichert
+      </h2>
+      {evidence.length > 0 ? (
+        <ul className="er-profile-note__list">
+          {evidence.map((e, i) => (
+            <li key={i}>
+              <span lang="de" className="er-profile-note__quote">
+                „{e.example}“
+              </span>
+              <span className="er-muted">
+                Gesprochen · {e.label} · {e.outcome === 'correct' ? 'richtig' : 'falsch'} · {e.help ? 'mit Hilfe (nachgesprochen)' : 'ohne Hilfe'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="er-muted">Kein eigener Satz zu einer B1-Fähigkeit erkannt · Fähigkeiten unverändert.</p>
+      )}
+      {step && (
+        <p className="er-muted">
+          Als Nächstes: {step.activity === 'stimme' ? 'Im Gespräch anwenden' : 'Im Studio üben'} · {step.short ?? step.label}
+        </p>
+      )}
+      <button type="button" className="er-link" onClick={() => navigate('profil')}>
+        Im Profil ansehen <span aria-hidden="true">→</span>
+      </button>
+    </section>
   );
 }

@@ -16,16 +16,21 @@
  *
  * The conversation lives in the browser and in localStorage (a reload resumes the session);
  * every turn sends it to POST /api/studio. The coach (backend/studio.py) does the teaching.
+ *
+ * A session starts with the coach alone: it proposes a plan (topic, style, length) for the shared
+ * next step, or for the subskill Profil opened the Studio with (#/studio?skill=…). The learner can
+ * change any of it, in the plan card or in the chat; Starten sends "PLAN ANGENOMMEN …" and only
+ * then does the worksheet appear.
  */
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
-import { sendStudio, type FeedbackLanguage } from '../api';
+import { fetchLearning, findSubskill, sendStudio, type FeedbackLanguage } from '../api';
 import { navigate } from '../router';
 import { Button } from '../ui';
 import { BlockView } from './Blocks';
 import { ExercisePanel, answersMessage, type ExerciseState } from './ExercisePanel';
-import { deriveRounds, isAnswersTurn, isFinishTurn, isVisual, roundLabel, type Round } from './pages';
-import type { Answers, Block, StudioTurn } from './types';
+import { PLAN_PREFIX, deriveRounds, isAnswersTurn, isFinishTurn, isPlanTurn, isVisual, roundLabel, type Round } from './pages';
+import type { Answers, Block, Plan, StudioTurn } from './types';
 
 const STORAGE_KEY = 'er-studio-session-v2';
 const LANGUAGE_KEY = 'er-studio-feedback-language';
@@ -44,6 +49,8 @@ interface Saved {
   turns: StudioTurn[];
   answers: Record<number, Answers>; // per round
   startedAt?: number;
+  /** The B1 subskill this session is for (opened from Profil), or null. */
+  target?: string | null;
 }
 
 function loadSaved(): Saved | null {
@@ -68,8 +75,14 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]');
 }
 
-export function StudioScreen() {
-  const saved = useRef(loadSaved()).current;
+export function StudioScreen({ skill = null }: { skill?: string | null }) {
+  // Opened from Profil for another subskill than the saved session's: start a new session.
+  const saved = useRef((() => {
+    const s = loadSaved();
+    return s && skill && (s.target ?? null) !== skill ? null : s;
+  })()).current;
+  const target = skill ?? saved?.target ?? null;
+  const [targetLabel, setTargetLabel] = useState<string | null>(null);
   const [turns, setTurns] = useState<StudioTurn[]>(saved?.turns ?? []);
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
   const [startedAt, setStartedAt] = useState<number>(saved?.startedAt ?? Date.now());
@@ -90,6 +103,13 @@ export function StudioScreen() {
   const languageRef = useRef(language);
   languageRef.current = language;
 
+  useEffect(() => {
+    if (!target) return;
+    fetchLearning()
+      .then((view) => setTargetLabel(findSubskill(view, target)?.label ?? null))
+      .catch(() => setTargetLabel(null));
+  }, [target]);
+
   const { rounds, roundOfTurn } = useMemo(() => deriveRounds(turns), [turns]);
   const finalIndex = turns.findIndex((t) => t.reply?.session_done);
   const finalTurn = finalIndex >= 0 ? turns[finalIndex] : undefined;
@@ -101,6 +121,17 @@ export function StudioScreen() {
   const onReview = hasReview && index === rounds.length;
   const round: Round | undefined = onReview ? undefined : rounds[index];
   const newest = rounds[rounds.length - 1];
+  // Before the first Übung the coach is alone on screen: the plan, then Starten.
+  const planning = rounds.length === 0 && !done;
+  const accepted = turns.some(isPlanTurn);
+  const planIndex = (() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (isPlanTurn(turns[i])) return -1; // the newest plan was already accepted
+      if (turns[i].reply?.plan) return i;
+    }
+    return -1;
+  })();
+  const openPlan: Plan | null = planning && planIndex >= 0 ? (turns[planIndex].reply?.plan ?? null) : null;
 
   // Slide direction for the page change animation; a new page starts at the top of the sheet.
   const shown = useRef(index);
@@ -133,11 +164,11 @@ export function StudioScreen() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt } satisfies Saved));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt, target } satisfies Saved));
     } catch {
       // Storage full or blocked: the session still works, it just will not survive a reload.
     }
-  }, [turns, answers, startedAt]);
+  }, [turns, answers, startedAt, target]);
 
   useEffect(() => {
     try {
@@ -179,8 +210,12 @@ export function StudioScreen() {
         history.map(({ role, content }) => ({ role, content })),
         finishId,
         languageRef.current,
+        target,
       );
-      setTurns([...history, { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved }]);
+      setTurns([
+        ...history,
+        { role: 'assistant', content: res.raw, reply: res.reply, profileSaved: res.profileSaved, learning: res.learning ?? null },
+      ]);
     } catch {
       setFailed(history);
     } finally {
@@ -207,6 +242,12 @@ export function StudioScreen() {
     if (pending || !round) return;
     const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
     say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `${roundLabel(round)} abgegeben`);
+  };
+
+  const onStart = (plan: Plan) => {
+    setStartedAt(Date.now());
+    const text = `${PLAN_LABELS[plan.style]} · ${plan.items} Aufgaben · ${plan.minutes} Min. · ${plan.topic}`;
+    say(`${PLAN_PREFIX}: Thema: ${plan.topic} | Stil: ${plan.style} | Aufgaben: ${plan.items} | Minuten: ${plan.minutes}`, `Starten · ${text}`);
   };
 
   const onSend = (event: FormEvent) => {
@@ -291,8 +332,9 @@ export function StudioScreen() {
   const pageLabel = (i: number) => (i === rounds.length ? 'Rückblick' : roundLabel(rounds[i]));
 
   return (
-    <div className="st-studio">
-      {/* ------------------------------------------------ Worksheet */}
+    <div className={`st-studio${planning ? ' st-studio--coach' : ''}`}>
+      {/* ------------------------------------------------ Worksheet (after Starten) */}
+      {!planning && (
       <section className="st-sheet" ref={sheetRef} aria-label="Übung" {...swipeHandlers}>
         {pageCount > 1 && (
           <div className="st-sheet__bar">
@@ -301,7 +343,14 @@ export function StudioScreen() {
         )}
         <div key={index} className={`st-slide st-slide--${direction}`}>
           {onReview ? (
-            <SessionReview blocks={reviewBlocks} profileSaved={!!finalTurn?.profileSaved} rounds={rounds} onGo={go} onNew={newSession} />
+            <SessionReview
+              blocks={reviewBlocks}
+              profileSaved={!!finalTurn?.profileSaved}
+              learning={finalTurn?.learning ?? null}
+              rounds={rounds}
+              onGo={go}
+              onNew={newSession}
+            />
           ) : round ? (
             <ExercisePanel
               exercise={round.exercise}
@@ -324,6 +373,7 @@ export function StudioScreen() {
           )}
         </div>
       </section>
+      )}
 
       {/* ------------------------------------------------ Coach */}
       <aside className="st-rail" aria-label="Coach">
@@ -334,8 +384,9 @@ export function StudioScreen() {
           <span className="st-rail__who">
             <span className="st-rail__name">Coach</span>
             <span className="st-rail__sub">
-              {done ? 'Sitzung beendet' : rounds.length > 0 ? `${rounds.length} ${rounds.length === 1 ? 'Übung' : 'Übungen'} in dieser Sitzung` : 'Neue Sitzung'}
+              {done ? 'Sitzung beendet' : rounds.length > 0 ? `${rounds.length} ${rounds.length === 1 ? 'Übung' : 'Übungen'} in dieser Sitzung` : 'Neue Sitzung · Plan'}
             </span>
+            {target && <span className="st-rail__target">Ziel: {targetLabel ?? target}</span>}
           </span>
           <div className="st-lang" role="group" aria-label="Sprache der Erklärungen">
             <span className="st-lang__label">Feedback</span>
@@ -351,11 +402,12 @@ export function StudioScreen() {
           {turns.map((turn, i) => {
             if (turn.role === 'user') {
               if (isFinishTurn(turn)) return <Event key={i}>Sitzung beenden</Event>;
+              if (isPlanTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Plan angenommen'}</Event>;
               if (isAnswersTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Antworten abgegeben'}</Event>;
               return <MeMessage key={i} text={turn.display ?? turn.content} />;
             }
             if (!turn.reply) return null;
-            const target = roundOfTurn.get(i);
+            const roundTarget = roundOfTurn.get(i);
             const graded = rounds.findIndex((r) => r.gradedBy === i);
             const brought = turn.reply.exercise ? rounds.findIndex((r) => r.turn === i) : -1;
             const isFinal = i === finalIndex;
@@ -385,12 +437,14 @@ export function StudioScreen() {
                 </button>,
               );
             }
-            if (blocks.length === 0 && links.length === 0) return null;
+            const showPlan = i === planIndex && openPlan !== null;
+            if (blocks.length === 0 && links.length === 0 && !showPlan) return null;
             return (
-              <CoachMessage key={i} active={target === index || brought === index || (isFinal && onReview)}>
+              <CoachMessage key={i} active={roundTarget === index || brought === index || (isFinal && onReview)}>
                 {blocks.map((b, k) => (
                   <BlockView key={k} block={b} />
                 ))}
+                {showPlan && openPlan && <PlanCard key={`plan-${i}`} plan={openPlan} busy={pending} onStart={onStart} />}
                 {links.length > 0 && <div className="st-msg__links">{links}</div>}
               </CoachMessage>
             );
@@ -433,7 +487,7 @@ export function StudioScreen() {
                 ref={inputRef}
                 className="er-composer__input"
                 rows={1}
-                placeholder="Frag den Coach …"
+                placeholder={planning ? (accepted ? 'Frag den Coach …' : 'Etwas ändern? Schreib es dem Coach …') : 'Frag den Coach …'}
                 value={draft}
                 maxLength={MAX_MESSAGE_CHARS}
                 onChange={(e) => setDraft(e.target.value)}
@@ -458,6 +512,72 @@ export function StudioScreen() {
 }
 
 // ---------------------------------------------------------------- pieces
+
+const PLAN_LABELS: Record<Plan['style'], string> = {
+  gaps: 'Lücken',
+  choice: 'Auswahl',
+  free_text: 'Freier Text',
+  mixed: 'Gemischt',
+};
+
+/** The coach's offer: topic, style and length, all changeable, then Starten. */
+function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart: (plan: Plan) => void }) {
+  const [draft, setDraft] = useState<Plan>(plan);
+  useEffect(() => setDraft(plan), [plan]);
+  const set = <K extends keyof Plan>(key: K, value: Plan[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  return (
+    <form
+      className="st-plan"
+      aria-label="Vorschlag des Coaches"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && draft.topic.trim()) onStart({ ...draft, topic: draft.topic.trim() });
+      }}
+    >
+      <label className="st-plan__row">
+        <span className="st-plan__label">Thema</span>
+        <input className="st-plan__input" value={draft.topic} maxLength={120} onChange={(e) => set('topic', e.target.value)} />
+      </label>
+      <div className="st-plan__row">
+        <span className="st-plan__label" id="st-plan-style">
+          Stil
+        </span>
+        <div className="st-plan__chips" role="radiogroup" aria-labelledby="st-plan-style">
+          {(Object.keys(PLAN_LABELS) as Plan['style'][]).map((style) => (
+            <button key={style} type="button" role="radio" aria-checked={draft.style === style} onClick={() => set('style', style)}>
+              {PLAN_LABELS[style]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="st-plan__pair">
+        <label className="st-plan__row">
+          <span className="st-plan__label">Aufgaben</span>
+          <select className="st-plan__input" value={draft.items} onChange={(e) => set('items', Number(e.target.value))}>
+            {[3, 5, 8, 10].concat([3, 5, 8, 10].includes(plan.items) ? [] : [plan.items]).sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="st-plan__row">
+          <span className="st-plan__label">Zeit</span>
+          <select className="st-plan__input" value={draft.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
+            {[5, 10, 15, 20].concat([5, 10, 15, 20].includes(plan.minutes) ? [] : [plan.minutes]).sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {n} Min.
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <Button type="submit" disabled={busy || !draft.topic.trim()}>
+        Starten
+      </Button>
+    </form>
+  );
+}
 
 function Pager({
   count,
@@ -515,12 +635,14 @@ function Pager({
 function SessionReview({
   blocks,
   profileSaved,
+  learning,
   rounds,
   onGo,
   onNew,
 }: {
   blocks: Block[];
   profileSaved: boolean;
+  learning: StudioTurn['learning'];
   rounds: Round[];
   onGo: (i: number) => void;
   onNew: () => void;
@@ -531,6 +653,7 @@ function SessionReview({
         <p className="st-exercise__number">Sitzung beendet{profileSaved ? ' · Profil gespeichert' : ''}</p>
         <h2 className="st-exercise__title">Rückblick</h2>
       </header>
+      {profileSaved && learning && <SavedToProfile learning={learning} />}
       <div className="st-review__blocks">
         {blocks.map((block, i) => (
           <div key={i} className="st-rise" style={{ animationDelay: `${Math.min(i, 5) * 70}ms` }}>
@@ -565,6 +688,38 @@ function SessionReview({
         </button>
       </div>
     </section>
+  );
+}
+
+/** What the finish wrote to the B1 profile: the examples, and the shared next step. */
+function SavedToProfile({ learning }: { learning: NonNullable<StudioTurn['learning']> }) {
+  const step = learning.nextStep;
+  return (
+    <div className="st-saved" aria-label="Im Profil gespeichert">
+      <h3 className="er-label">Im Profil gespeichert</h3>
+      {learning.evidence.length > 0 ? (
+        <ul className="st-saved__list">
+          {learning.evidence.map((e, i) => (
+            <li key={i}>
+              <span lang="de" className="st-saved__example">
+                {e.example}
+              </span>
+              <span className="st-caption">
+                {e.label} · {e.outcome === 'correct' ? 'richtig' : e.outcome === 'partly' ? 'teilweise' : 'falsch'} ·{' '}
+                {e.help ? 'mit Hilfe' : 'ohne Hilfe'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="st-caption">Keine B1-Fähigkeit geprüft · Fähigkeiten unverändert</p>
+      )}
+      {step && (
+        <p className="st-saved__next">
+          <strong>Als Nächstes:</strong> {step.activity === 'stimme' ? 'Im Gespräch anwenden' : 'Im Studio üben'} · {step.short ?? step.label}
+        </p>
+      )}
+    </div>
   );
 }
 
