@@ -66,6 +66,9 @@ function fieldVerdicts(item: Extract<Item, { kind: 'gaps' }>, values: string[], 
 
 // ---------------------------------------------------------------- small pieces
 
+/** Gap labels that only name the kind of answer; on a single gap they add nothing visible. */
+const GENERIC_LABELS = new Set(['artikel', 'antwort', 'lösung', 'wort', 'form', 'verb', 'endung', 'lücke']);
+
 function MarkIcon({ verdict }: { verdict: ItemResult['verdict'] }) {
   return (
     <span className={`st-mark st-mark--${verdict}`} role="img" aria-label={VERDICT[verdict]} title={VERDICT[verdict]}>
@@ -296,8 +299,12 @@ function ItemView({
             const tone = v === true ? ' st-input--right' : v === false ? ' st-input--wrong' : '';
             return (
               <div key={i} className="st-field">
-                {/* One gap: the hint above already says what goes in, so the label is for screen readers only. */}
-                <label htmlFor={id} className={item.fields.length > 1 ? 'st-field__label' : 'er-visually-hidden'}>
+                {/* A single gap with a generic label ("Artikel") repeats what the gap already says, so
+                    that label is for screen readers only. A real hint ("mein-") stays visible. */}
+                <label
+                  htmlFor={id}
+                  className={item.fields.length === 1 && GENERIC_LABELS.has(label.trim().toLowerCase()) ? 'er-visually-hidden' : 'st-field__label'}
+                >
                   {label}
                 </label>
                 <input
