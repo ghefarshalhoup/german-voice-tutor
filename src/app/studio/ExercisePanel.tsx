@@ -296,7 +296,8 @@ function ItemView({
             const tone = v === true ? ' st-input--right' : v === false ? ' st-input--wrong' : '';
             return (
               <div key={i} className="st-field">
-                <label htmlFor={id} className="st-field__label">
+                {/* One gap: the hint above already says what goes in, so the label is for screen readers only. */}
+                <label htmlFor={id} className={item.fields.length > 1 ? 'st-field__label' : 'er-visually-hidden'}>
                   {label}
                 </label>
                 <input
@@ -423,13 +424,13 @@ export function ExercisePanel({
   const answered = exercise.items.filter((item) => isAnswered(item, answers)).length;
   const total = exercise.items.length;
   const locked = !open;
-  const [number, ...rest] = exercise.title.split(/\s+[—–-]\s+/);
+  // "Übung 001 — Unterwegs": the pager already says which Übung, so the heading shows the name only.
+  const [, ...rest] = exercise.title.split(/\s+[—–-]\s+/);
   const name = rest.join(' — ');
 
   return (
     <section className="st-exercise" aria-label="Übung">
       <header className="st-exercise__head">
-        {name && <p className="st-exercise__number">{number}</p>}
         <h2 className="st-exercise__title">{name || exercise.title}</h2>
         {exercise.instructions && <p className="st-exercise__lead">{exercise.instructions}</p>}
       </header>
@@ -477,16 +478,18 @@ export function ExercisePanel({
           <div className="st-exercise__foot">
             {open && (
               <>
-                <span className="st-keys" aria-hidden="true">
-                  <kbd>1</kbd>
-                  <kbd>2</kbd>
-                  <kbd>3</kbd> wählen <span className="st-keys__sep">·</span> <kbd>↑</kbd>
-                  <kbd>↓</kbd> Frage <span className="st-keys__sep">·</span> <kbd>←</kbd>
-                  <kbd>→</kbd> Runde
-                </span>
                 <span className="st-exercise__submit">
-                  {answered < total && <span className="st-caption">{total - answered} offen · zählen als falsch</span>}
-                  <button type="submit" className="er-button er-button--primary" disabled={busy}>
+                  {answered < total && (
+                    <span className="st-caption">
+                      {answered} von {total} beantwortet
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    className="er-button er-button--primary"
+                    disabled={busy}
+                    title="Tastatur: 1 2 3 wählen · ↑ ↓ Frage · ← → Runde · ↵ abgeben"
+                  >
                     Abgeben <kbd className="st-kbd--on-accent">↵</kbd>
                   </button>
                 </span>

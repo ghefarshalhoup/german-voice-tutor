@@ -471,9 +471,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
           </span>
           <span className="st-rail__who">
             <span className="st-rail__name">Coach</span>
-            <span className="st-rail__sub">
-              {done ? 'Sitzung beendet' : rounds.length > 0 ? `${rounds.length} ${rounds.length === 1 ? 'Übung' : 'Übungen'} in dieser Sitzung` : 'Neue Sitzung · Plan'}
-            </span>
+            {(done || planning) && <span className="st-rail__sub">{done ? 'Sitzung beendet' : 'Neue Sitzung'}</span>}
             {target && <span className="st-rail__target">Ziel: {targetLabel ?? target}</span>}
           </span>
           <div className="st-lang" role="group" aria-label="Sprache der Erklärungen">

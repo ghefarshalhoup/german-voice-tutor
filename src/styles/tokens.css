@@ -21,7 +21,7 @@
   --color-ink: #17171a;
   --color-body: #2f2f35;
   --color-muted: #66666e;
-  --color-faint: #8d8d95;
+  --color-faint: #6b6b73;   /* helper text: at least 4.5 : 1 on every surface (was #8d8d95, 2.9-3.3 : 1) */
 
   /* Colour: the one accent (main action, focus, progress, links) */
   --color-accent: #2b4acb;
@@ -49,14 +49,13 @@
   --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --text-display: 34px;   /* Home greeting */
-  --text-title: 26px;     /* screen titles */
-  --text-lead: 19px;      /* one important sentence */
-  --text-message: 15.5px; /* chat and captions */
-  --text-body: 15px;
-  --text-small: 13.5px;
-  --text-caption: 12px;
-  --text-german: 1.08em;  /* German in the serif sits a touch larger than the sans around it */
+  /* Five sizes, nothing in between. 13 px is the floor: no text a learner reads is smaller. */
+  --text-sm: 13px;        /* helper text, captions, labels, meta lines */
+  --text-md: 15px;        /* body, chat, controls */
+  --text-lg: 17px;        /* one important sentence, German examples, small headings */
+  --text-xl: 22px;        /* card titles, exercise sentences, numbers in stats */
+  --text-2xl: 30px;       /* screen titles, the greeting, the big score */
+  --text-german: 1em;     /* German inline in the serif keeps the size of the text around it */
   --tracking-label: 0;
   --tracking-tight: -0.02em;
 
@@ -66,7 +65,8 @@
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  /* Spacing steps */
+  /* Spacing steps: every padding, margin and gap is one of these */
+  --space-0: 2px;         /* hairline gaps only (icon to text, segmented tracks) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -75,12 +75,10 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  /* Radii */
-  --radius-sm: 6px;
-  --radius-md: 10px;     /* buttons, inputs, segmented tracks */
-  --radius-lg: 12px;     /* rows, inner panels, bubbles */
-  --radius-card: 18px;   /* the main surfaces */
-  --radius-pill: 9999px;
+  /* Three radii */
+  --radius-sm: 8px;       /* controls: buttons, inputs, chips, tabs, small tiles */
+  --radius-md: 12px;      /* surfaces: cards, panels, bubbles, rows */
+  --radius-full: 9999px;  /* pills, dots, bars, circles */
 
   /* Elevation: a hairline ring plus a soft, low shadow */
   --shadow-card: 0 0 0 1px rgba(23, 23, 26, 0.05), 0 1px 2px rgba(23, 23, 26, 0.04), 0 12px 32px -14px rgba(23, 23, 26, 0.1);

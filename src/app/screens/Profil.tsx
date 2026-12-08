@@ -419,8 +419,7 @@ function SubskillRow({ sub, focus }: { sub: Subskill; focus: boolean }) {
       </div>
       {sub.evidence.length > 0 ? (
         <>
-          <p className="pf-sub__counts">{counts(sub)}</p>
-          <ul className="pf-evidence">
+          <ul className="pf-evidence" aria-label={counts(sub)}>
             {sub.evidence.map((e) => (
               <EvidenceRow key={e.id} e={e} />
             ))}
@@ -443,7 +442,7 @@ function EvidenceRow({ e }: { e: Evidence }) {
         „{e.example}“
       </span>
       <span className="pf-ev__meta">
-        {formatDate(e.date)} · {e.source === 'studio' ? 'Studio' : 'Stimme'} · {OUTCOME[e.outcome]} · {e.help ? 'mit Hilfe' : 'ohne Hilfe'}
+        {formatDate(e.date)} · {OUTCOME[e.outcome]} · {e.help ? 'mit Hilfe' : 'ohne Hilfe'}
         {e.outcome !== 'correct' && e.expected ? ` · richtig: ${e.expected}` : ''}
       </span>
     </li>

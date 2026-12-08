@@ -226,7 +226,7 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
               : 'Die Verbindung zum Gesprächspartner ist nicht zustande gekommen oder abgebrochen. Prüfe, ob das Backend läuft, und versuche es noch einmal.'}
           </p>
           {import.meta.env.DEV && failure.detail && (
-            <p className="er-muted" style={{ fontSize: 'var(--text-caption)', margin: 0 }}>
+            <p className="er-muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
               {failure.detail.slice(0, 200)}
             </p>
           )}
