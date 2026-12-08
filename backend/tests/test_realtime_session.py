@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-dummy")
@@ -95,6 +96,23 @@ class RealtimeSessionTest(unittest.TestCase):
             del os.environ["REALTIME_MODEL"], os.environ["REALTIME_VOICE"]
         self.assertEqual((body["model"], body["voice"]), ("gpt-realtime-x", "cedar"))
         self.assertEqual(self.calls[0][1]["session"]["audio"]["output"]["voice"], "cedar")
+
+    def test_noise_reduction_defaults_to_far_field_and_can_be_changed_or_off(self) -> None:
+        for value, expected in (
+            (None, {"type": "far_field"}),
+            ("near_field", {"type": "near_field"}),
+            ("NEAR_FIELD", {"type": "near_field"}),
+            ("loud", {"type": "far_field"}),  # unknown value: the default, not an OpenAI error
+            ("off", None),
+        ):
+            env = {} if value is None else {"REALTIME_NOISE_REDUCTION": value}
+            self.calls.clear()
+            with mock.patch.dict(os.environ, env):
+                if value is None:
+                    os.environ.pop("REALTIME_NOISE_REDUCTION", None)
+                self.client.post("/voice/realtime/session", json=self.request)
+            audio_input = self.calls[0][1]["session"]["audio"]["input"]
+            self.assertEqual(audio_input.get("noise_reduction"), expected, value)
 
     def test_invalid_settings_are_rejected_before_calling_openai(self) -> None:
         res = self.client.post("/voice/realtime/session", json={**self.request, "level": "Z9"})
