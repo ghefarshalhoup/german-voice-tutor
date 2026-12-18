@@ -1,12 +1,9 @@
 /**
- * Stimme · Rückblick (Figma 18:612): corrections from the existing feedback logic, shown as
- * suggestions. A switch at the top (Rückblick | Transkript) shows the whole conversation in
- * place of the corrections, and "Transkript herunterladen" saves it on the client. Phrases the
- * coach saved during the call are listed under the corrections, with a link to the Profil.
+ * Speak · Report (Rückblick): floating frosted-glass report hovering in the clouds.
  *
- * With a callId the server also saves the call to the B1 profile (once per id): the learner's own
- * uses of a B1 subskill become spoken evidence. "Im Profil gespeichert" shows only when the server
- * says it saved; a call with no such use is saved and leaves every skill unchanged.
+ * Renders the highlight win (`oneBigWin` + `levelEstimate` returned by POST /api/rueckblick),
+ * itemized suggestions (`You said` -> `Suggestion` + `Why`), confirmed spoken B1 evidence,
+ * phrases saved during the call, full Transcript tab, and client-side .txt download.
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
@@ -20,9 +17,7 @@ interface Props {
   length: CallLength;
   messages: ReadonlyArray<ChatMessage>;
   saved?: ReadonlyArray<SavedPhrase>;
-  /** One per call: the server records it once, a retry replays the same result. */
   callId?: string;
-  /** Guided call: the B1 subskill and its label. */
   target?: string | null;
   targetLabel?: string | null;
   onNewCall: () => void;
@@ -32,14 +27,20 @@ type Load = { state: 'loading' } | { state: 'ready'; data: Rueckblick } | { stat
 type View = 'feedback' | 'transcript';
 
 const VIEWS: ReadonlyArray<{ id: View; label: string }> = [
-  { id: 'feedback', label: 'Rückblick' },
-  { id: 'transcript', label: 'Transkript' },
+  { id: 'feedback', label: 'Report' },
+  { id: 'transcript', label: 'Transcript' },
 ];
+
+const MOOD_LABEL: Record<Mood, string> = {
+  locker: 'Casual',
+  geduldig: 'Patient',
+  streng: 'Strict',
+};
 
 function transcriptText(messages: ReadonlyArray<ChatMessage>): string {
   return messages
     .filter((m) => m.content.trim())
-    .map((m) => `${m.role === 'assistant' ? 'Coach' : 'Du'}: ${m.content.trim()}`)
+    .map((m) => `${m.role === 'assistant' ? 'Coach' : 'You'}: ${m.content.trim()}`)
     .join('\n');
 }
 
@@ -47,7 +48,7 @@ function downloadTranscript(messages: ReadonlyArray<ChatMessage>, mood: Mood, le
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-  const header = `einfach reden · Gespräch vom ${now.toLocaleString('de-DE')} · ${mood}, ${length} Min\n\n`;
+  const header = `einfach reden · Call on ${now.toLocaleString('en-GB')} · ${MOOD_LABEL[mood]}, ${length} min\n\n`;
   const blob = new Blob([header + transcriptText(messages) + '\n'], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -59,7 +60,16 @@ function downloadTranscript(messages: ReadonlyArray<ChatMessage>, mood: Mood, le
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RueckblickCard({ mood, length, messages, saved = [], callId, target = null, targetLabel = null, onNewCall }: Props) {
+export function RueckblickCard({
+  mood,
+  length,
+  messages,
+  saved = [],
+  callId,
+  target = null,
+  targetLabel = null,
+  onNewCall,
+}: Props) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>('feedback');
@@ -69,7 +79,6 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
   useEffect(() => {
     let active = true;
     setLoad({ state: 'loading' });
-    // Timer: React's development double-mount cancels it, so the model is asked once.
     const timer = window.setTimeout(() => {
       fetchRueckblick(mood, length, messages, callId, target)
         .then((data) => active && setLoad({ state: 'ready', data }))
@@ -81,7 +90,6 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
     };
   }, [mood, length, messages, callId, target, attempt]);
 
-  // Left/right arrows move between the two tabs, as in any tab list.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
@@ -91,16 +99,16 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
   };
 
   return (
-    <Card className="er-card--wide" label="Rückblick">
+    <Card className="er-card--wide" label="Report">
       <div className="er-card__head">
         <div className="er-rueckblick__title">
-          <h1 className="er-title">Rückblick</h1>
+          <h1 className="er-title">Report</h1>
           <span className="er-muted">
-            {mood.charAt(0).toUpperCase() + mood.slice(1)} · {length} Min
-            {target ? ` · Geführt: ${targetLabel ?? target}` : ''}
+            {MOOD_LABEL[mood]} · {length} min
+            {target ? ` · Guided: ${targetLabel ?? target}` : ''}
           </span>
         </div>
-        <div className="er-tabs" role="tablist" aria-label="Ansicht" onKeyDown={onTabKey}>
+        <div className="er-tabs" role="tablist" aria-label="View" onKeyDown={onTabKey}>
           {VIEWS.map((v) => (
             <button
               key={v.id}
@@ -127,50 +135,60 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
                 const who = m.role === 'assistant' ? 'coach' : 'me';
                 return (
                   <div key={i} className={`er-line er-line--${who}`}>
-                    <span className="er-line__who">{who === 'coach' ? 'Coach' : 'Du'}</span>
+                    <span className="er-line__who">{who === 'coach' ? 'Coach' : 'You'}</span>
                     <div className={`er-msg er-msg--${who}`}>{m.content.trim()}</div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <p className="er-lead">Kein Transkript.</p>
+            <p className="er-lead">No transcript recorded.</p>
           ))}
 
         {view === 'feedback' && (
           <div aria-live="polite">
-            {load.state === 'loading' && <p className="er-muted">Ich lese dein Gespräch …</p>}
+            {load.state === 'loading' && <p className="er-muted">Reviewing your conversation…</p>}
 
             {load.state === 'error' && (
               <div className="er-error" role="alert">
-                Der Rückblick konnte nicht erstellt werden.{' '}
+                Could not generate the report.{' '}
                 <button type="button" className="er-link" onClick={() => setAttempt((n) => n + 1)}>
-                  Erneut versuchen
+                  Try again
                 </button>
               </div>
             )}
 
             {load.state === 'ready' && load.data.tooShort && (
-              <p className="er-lead">Das Gespräch war zu kurz für einen Rückblick.</p>
+              <p className="er-lead">The conversation was too short for a full report.</p>
             )}
 
             {load.state === 'ready' && !load.data.tooShort && (
               <>
+                {(load.data.oneBigWin || load.data.levelEstimate) && (
+                  <section className="er-win" aria-label="Highlight">
+                    <div className="er-win__head">
+                      <h2 className="er-label">Highlight</h2>
+                      {load.data.levelEstimate && <span className="er-win__level">{load.data.levelEstimate}</span>}
+                    </div>
+                    {load.data.oneBigWin && <p className="er-win__text">{load.data.oneBigWin}</p>}
+                  </section>
+                )}
+
                 {load.data.corrections.length > 0 && (
                   <p className="er-muted" style={{ marginTop: 0, marginBottom: 'var(--space-5)' }}>
-                    Nur Vorschläge: Die Transkription kann deine Fehler glätten oder falsch hören.
+                    Suggestions only: speech transcription can smooth over or mishear small endings.
                   </p>
                 )}
                 {load.data.corrections.length === 0 ? (
-                  <p className="er-lead">Keine Korrekturen. Gut gemacht!</p>
+                  <p className="er-lead">No corrections needed. Great job!</p>
                 ) : (
                   <ul className="er-corrections">
                     {load.data.corrections.map((c, i) => (
                       <li key={i}>
                         <dl className="er-correction">
-                          <dt>Du sagtest</dt>
+                          <dt>You said</dt>
                           <dd lang="de">„{c.said}“</dd>
-                          <dt>Vorschlag</dt>
+                          <dt>Suggestion</dt>
                           <dd lang="de" className="er-correction__better">
                             „{c.better}“
                           </dd>
@@ -188,7 +206,7 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
             {saved.length > 0 && (
               <section className="er-saved" aria-labelledby="er-saved-title">
                 <h2 id="er-saved-title" className="er-label">
-                  Gespeichert in diesem Gespräch
+                  Saved in this call
                 </h2>
                 <ul>
                   {saved.map((p) => (
@@ -199,7 +217,7 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
                   ))}
                 </ul>
                 <button type="button" className="er-link" onClick={() => navigate('profil')}>
-                  Im Profil ansehen <span aria-hidden="true">→</span>
+                  Open profile <span aria-hidden="true">→</span>
                 </button>
               </section>
             )}
@@ -218,28 +236,27 @@ export function RueckblickCard({ mood, length, messages, saved = [], callId, tar
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="M12 4v11 M7 10l5 5 5-5 M5 20h14" />
             </svg>
-            Transkript herunterladen
+            Download transcript
           </button>
         </div>
         <div className="er-footer__go">
           <button type="button" className="er-link er-back" onClick={() => navigate('home')}>
-            Startseite
+            Cover
           </button>
-          <Button onClick={onNewCall}>Neues Gespräch</Button>
+          <Button onClick={onNewCall}>New call</Button>
         </div>
       </div>
     </Card>
   );
 }
 
-/** What the call did to the B1 profile, as the server confirmed it. */
 function ProfileNote({ data, onRetry }: { data: Rueckblick; onRetry: () => void }) {
   if (!data.profileSaved) {
     return (
       <div className="er-error er-profile-note" role="alert">
-        Noch nicht im Profil gespeichert.{' '}
+        Not saved to profile yet.{' '}
         <button type="button" className="er-link" onClick={onRetry}>
-          Erneut versuchen
+          Try again
         </button>
       </div>
     );
@@ -249,7 +266,7 @@ function ProfileNote({ data, onRetry }: { data: Rueckblick; onRetry: () => void 
   return (
     <section className="er-profile-note" aria-labelledby="er-profile-note-title">
       <h2 id="er-profile-note-title" className="er-label">
-        <span aria-hidden="true">✓ </span>Im Profil gespeichert
+        <span aria-hidden="true">✓ </span>Saved to profile
       </h2>
       {evidence.length > 0 ? (
         <ul className="er-profile-note__list">
@@ -259,21 +276,21 @@ function ProfileNote({ data, onRetry }: { data: Rueckblick; onRetry: () => void 
                 „{e.example}“
               </span>
               <span className="er-muted">
-                Gesprochen · {e.label} · {e.outcome === 'correct' ? 'richtig' : 'falsch'} · {e.help ? 'mit Hilfe (nachgesprochen)' : 'ohne Hilfe'}
+                Spoken · {e.label} · {e.outcome === 'correct' ? 'correct' : 'incorrect'} · {e.help ? 'guided' : 'independent'}
               </span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="er-muted">Kein eigener Satz zu einer B1-Fähigkeit erkannt · Fähigkeiten unverändert.</p>
+        <p className="er-muted">No standalone B1 skill use detected · Skills unchanged.</p>
       )}
       {step && (
         <p className="er-muted">
-          Als Nächstes: {step.activity === 'stimme' ? 'Im Gespräch anwenden' : 'Im Studio üben'} · {step.short ?? step.label}
+          Next step: {step.activity === 'stimme' ? 'Apply in voice' : 'Practise in Studio'} · {step.short ?? step.label}
         </p>
       )}
       <button type="button" className="er-link" onClick={() => navigate('profil')}>
-        Im Profil ansehen <span aria-hidden="true">→</span>
+        Open profile <span aria-hidden="true">→</span>
       </button>
     </section>
   );

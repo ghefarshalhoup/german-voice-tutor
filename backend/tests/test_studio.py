@@ -424,6 +424,32 @@ class StudioRouteTest(unittest.TestCase):
 
         walk(studio.REPLY_SCHEMA)
 
+    def test_conversational_start_defers_plan_while_quick_keeps_it(self) -> None:
+        with_plan = {
+            **GREETING,
+            "plan": {"subskill": None, "topic": "Unterwegs", "style": "gaps", "items": 5, "minutes": 5},
+        }
+        # Default (Learn a rule): Turn 1 strips any premature plan so coach chats first.
+        fake = _client(with_plan)
+        res = self.post(fake, [])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIsNone(res.json()["reply"]["plan"])
+        self.assertIn("Conversational mode", fake.responses.create.call_args.kwargs["input"][0]["content"])
+
+        # Turn 2+ (after learner replies): plan is allowed.
+        fake2 = _client(with_plan)
+        res2 = self.post(fake2, [{"role": "assistant", "content": json.dumps(GREETING)}, {"role": "user", "content": "Give me a quick drill"}])
+        self.assertEqual(res2.status_code, 200, res2.text)
+        self.assertIsNotNone(res2.json()["reply"]["plan"])
+
+        # Quick challenge mode (quick=True): plan is kept immediately on Turn 1.
+        fake3 = _client(with_plan)
+        with patch.object(server, "get_openai_client", return_value=fake3):
+            res3 = self.http.post("/api/studio", json={"messages": [], "quick": True})
+        self.assertEqual(res3.status_code, 200, res3.text)
+        self.assertIsNotNone(res3.json()["reply"]["plan"])
+        self.assertIn("Quick challenge mode", fake3.responses.create.call_args.kwargs["input"][0]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

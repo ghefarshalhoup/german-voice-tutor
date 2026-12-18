@@ -1,61 +1,60 @@
 /*
- * einfach reden: design tokens. Every screen reads colours, type, spacing, radii, shadows and
- * motion only from here.
+ * einfach reden: Sunrise Clouds & Frosted Glass tokens (DESIGN.md).
+ * Every screen reads colours, type, spacing, radii, shadows and motion from here.
  *
- * Direction "quiet and sharp" (2026-12): white surfaces on a soft grey page, one ink colour,
- * one blue accent for the main action, focus and progress. Green and red only mark right and
- * wrong, always next to a ✓/✗ or a word. Inter for the interface; the Newsreader serif only
- * where German itself is the subject (nouns, sentences, the coach's quotes).
+ * Continuous sunrise sky backdrop behind frosted-glass surfaces; warm twilight-plum ink
+ * (never pure black, never flat gray); one warm terracotta accent; Newsreader serif for
+ * display and German study text, Plus Jakarta Sans for UI chrome.
  */
 
 :root {
   /* Colour: surfaces */
-  --color-page: #f6f6f4;
-  --color-surface: #ffffff;
-  --color-surface-soft: #f1f1ee;     /* fills: segmented tracks, chips, the quiet button */
-  --color-surface-tint: #fafaf8;     /* hover and selected rows, result panel */
-  --color-hairline: #e8e8e4;
-  --color-hairline-strong: #d9d9d4;
+  --color-page: transparent;
+  --color-surface: rgba(255, 251, 248, 0.80);
+  --color-surface-soft: rgba(255, 249, 246, 0.54);
+  --color-surface-tint: rgba(255, 250, 247, 0.64);
+  --color-hairline: rgba(52, 39, 68, 0.12);
+  --color-hairline-strong: rgba(52, 39, 68, 0.22);
 
-  /* Colour: text */
-  --color-ink: #17171a;
-  --color-body: #2f2f35;
-  --color-muted: #66666e;
-  --color-faint: #6b6b73;   /* helper text: at least 4.5 : 1 on every surface (was #8d8d95, 2.9-3.3 : 1) */
+  /* Colour: text (warm twilight plum, >= 4.5:1 on every glass surface) */
+  --color-ink: #20162c;
+  --color-body: #342744;
+  --color-muted: #544566;
+  --color-faint: #5c4d6e;
 
-  /* Colour: the one accent (main action, focus, progress, links) */
-  --color-accent: #2b4acb;
-  --color-accent-active: #2340b4;
-  --color-accent-soft: #eef1fc;
-  --color-on-accent: #ffffff;
-  --color-accent-disabled: #c9d1f2;
+  /* Colour: the one accent (warm sunrise terracotta, >= 5:1 on frosted glass and white CTA) */
+  --color-accent: #a83b3b;
+  --color-accent-active: #8e2e2f;
+  --color-accent-soft: rgba(168, 59, 59, 0.12);
+  --color-on-accent: #fffaf6;
+  --color-accent-disabled: rgba(168, 59, 59, 0.34);
 
   /* Colour: feedback (never alone: always with a mark or a word) */
-  --color-success: #1c7a4b;
-  --color-success-soft: #e7f3ec;
-  --color-warning: #a86a12;
-  --color-warning-soft: #fbf1df;
-  --color-danger: #c0392b;
-  --color-danger-active: #a5301f;
-  --color-danger-soft: #fbecea;
-  --color-error-bg: #fbecea;
-  --color-focus: #2b4acb;
+  --color-success: #1a734f;
+  --color-success-soft: rgba(26, 115, 79, 0.13);
+  --color-warning: #9e5e14;
+  --color-warning-soft: rgba(158, 94, 20, 0.14);
+  --color-danger: #b83333;
+  --color-danger-active: #962626;
+  --color-danger-soft: rgba(184, 51, 51, 0.13);
+  --color-error-bg: rgba(255, 236, 236, 0.86);
+  --color-focus: #a83b3b;
 
-  /* Voice indicator (Stimme) */
-  --color-orb: #eef1fc;
-  --color-orb-ring: #c9d1f2;
+  /* Voice indicator (Speak) */
+  --color-orb: rgba(255, 246, 240, 0.84);
+  --color-orb-ring: rgba(168, 59, 59, 0.34);
 
   /* Type */
   --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
-  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  /* Five sizes, nothing in between. 13 px is the floor: no text a learner reads is smaller. */
-  --text-sm: 13px;        /* helper text, captions, labels, meta lines */
-  --text-md: 15px;        /* body, chat, controls */
-  --text-lg: 17px;        /* one important sentence, German examples, small headings */
-  --text-xl: 22px;        /* card titles, exercise sentences, numbers in stats */
-  --text-2xl: 30px;       /* screen titles, the greeting, the big score */
-  --text-german: 1em;     /* German inline in the serif keeps the size of the text around it */
+  /* Five sizes, 13px floor */
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  --text-2xl: 30px;
+  --text-german: 1em;
   --tracking-label: 0;
   --tracking-tight: -0.02em;
 
@@ -65,8 +64,8 @@
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  /* Spacing steps: every padding, margin and gap is one of these */
-  --space-0: 2px;         /* hairline gaps only (icon to text, segmented tracks) */
+  /* Spacing steps */
+  --space-0: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -76,45 +75,45 @@
   --space-7: 48px;
 
   /* Three radii */
-  --radius-sm: 8px;       /* controls: buttons, inputs, chips, tabs, small tiles */
-  --radius-md: 12px;      /* surfaces: cards, panels, bubbles, rows */
-  --radius-full: 9999px;  /* pills, dots, bars, circles */
+  --radius-sm: 10px;
+  --radius-md: 22px;
+  --radius-full: 9999px;
 
-  /* Elevation: a hairline ring plus a soft, low shadow */
-  --shadow-card: 0 0 0 1px rgba(23, 23, 26, 0.05), 0 1px 2px rgba(23, 23, 26, 0.04), 0 12px 32px -14px rgba(23, 23, 26, 0.1);
-  --shadow-raised: 0 1px 2px rgba(23, 23, 26, 0.08), 0 0 0 1px rgba(23, 23, 26, 0.04);
-  --shadow-button: 0 1px 2px rgba(43, 74, 203, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  /* Elevation: frosted edge light + twilight-violet soft shadow */
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.76), 0 22px 56px -18px rgba(48, 28, 66, 0.26);
+  --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 4px 14px -6px rgba(48, 28, 66, 0.18);
+  --shadow-button: 0 8px 20px -8px rgba(142, 46, 47, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 
   /* Sizes */
-  --appbar-height: 60px;
-  --control-height: 40px;
+  --appbar-height: 76px;
+  --control-height: 42px;
   --control-height-lg: 48px;
   --call-button-size: 60px;
-  --orb-size: clamp(112px, 6vw + 60px, 150px);
-  --card-width: 720px;        /* Stimme start, call */
-  --card-width-wide: 920px;   /* Rückblick, Profil, Chat: reading screens */
-  --card-padding: clamp(24px, 3vw, 44px);
+  --orb-size: clamp(118px, 6vw + 64px, 152px);
+  --card-width: 700px;
+  --card-width-wide: 940px;
+  --card-padding: clamp(24px, 3.2vw, 42px);
   --page-padding: clamp(16px, 2.4vw, 32px);
-  --content-width: 1240px;
+  --content-width: 1260px;
 
   /* Studio: learning states, always paired with a word */
   --st-green: var(--color-success);
   --st-amber: var(--color-warning);
   --st-coral: var(--color-danger);
-  --st-slate: #8d8d95;
-  --st-blue: var(--color-accent);
-  /* Noun genders: their own hues, so they never read as right/wrong */
-  --st-der: #3156c4;
-  --st-die: #a8407a;
-  --st-das: #1f7f77;
+  --st-slate: #756785;
+  --st-blue: #3a5bb8;
+  /* Noun genders: distinct hues from right/wrong */
+  --st-der: #3a5bb8;
+  --st-die: #a3427e;
+  --st-das: #1e7e77;
   --studio-width: var(--content-width);
 
   /* Focus ring */
-  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-focus);
+  --focus-ring: 0 0 0 2px #fffaf6, 0 0 0 4px var(--color-focus);
 
   /* Motion */
-  --duration-fast: 120ms;
-  --duration-base: 220ms;
-  --duration-slow: 320ms;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 140ms;
+  --duration-base: 240ms;
+  --duration-slow: 360ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }

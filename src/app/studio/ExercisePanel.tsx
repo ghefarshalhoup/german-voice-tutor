@@ -42,9 +42,9 @@ export function isAnswered(item: Item, answers: Answers): boolean {
 }
 
 const VERDICT = {
-  right: 'richtig',
-  wrong: 'falsch',
-  partly: 'teilweise richtig',
+  right: 'correct',
+  wrong: 'incorrect',
+  partly: 'partly correct',
 } as const;
 
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('de') === b.trim().toLocaleLowerCase('de');
@@ -88,7 +88,7 @@ function Feedback({ result, showSolution }: { result: ItemResult; showSolution: 
     <p className={`st-feedback st-feedback--${result.verdict}`}>
       {solution && (
         <>
-          <span className="st-feedback__label">Richtig:</span>{' '}
+          <span className="st-feedback__label">Answer:</span>{' '}
           <span className="st-de" lang="de">
             {result.solution}
           </span>
@@ -153,13 +153,13 @@ function ResultPanel({
   const missed = exercise.items.map((_, i) => i + 1).filter((_, i) => verdicts[i] !== 'right');
 
   return (
-    <section className="st-result" aria-label="Ergebnis">
-      <div className="st-result__score" aria-label={`${right} von ${total} richtig`}>
+    <section className="st-result" aria-label="Result">
+      <div className="st-result__score" aria-label={`${right} of ${total} correct`}>
         <span className="st-result__num">
           <CountUp to={right} animate={fresh} />
         </span>
         <span className="st-result__of">/ {total}</span>
-        <span className="st-result__label">richtig{partly ? ` · ${partly} teilweise` : ''}</span>
+        <span className="st-result__label">correct{partly ? ` · ${partly} partly` : ''}</span>
       </div>
 
       <div className="st-result__lines">
@@ -169,10 +169,10 @@ function ResultPanel({
             <p className="st-result__line st-result__line--todo">{rich(summary.practise)}</p>
           </>
         ) : missed.length === 0 ? (
-          <p className="st-result__line st-result__line--good">Alles richtig.</p>
+          <p className="st-result__line st-result__line--good">All correct.</p>
         ) : (
           <p className="st-result__line st-result__line--todo">
-            Noch einmal ansehen: {missed.length === 1 ? 'Frage' : 'Fragen'} {missed.join(', ')}.
+            Review {missed.length === 1 ? 'item' : 'items'} {missed.join(', ')}.
           </p>
         )}
       </div>
@@ -181,12 +181,12 @@ function ResultPanel({
         <div className="st-result__actions">
           {next && (
             <button type="button" className="er-button er-button--primary" onClick={next.onClick}>
-              Weiter: {next.label} <span aria-hidden="true">→</span>
+              Next: {next.label} <span aria-hidden="true">→</span>
             </button>
           )}
           {report.length > 0 && (
             <button type="button" className="st-quiet" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-              {open ? 'Bericht ausblenden' : 'Bericht anzeigen'} <Chevron open={open} />
+              {open ? 'Hide breakdown' : 'Show breakdown'} <Chevron open={open} />
             </button>
           )}
         </div>
@@ -422,8 +422,8 @@ export function ExercisePanel({
             <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
           </svg>
         </span>
-        <h2 className="st-empty__title">Hier erscheint deine Übung.</h2>
-        <p className="er-muted">Sag dem Coach rechts, was du üben möchtest und wie viele Fragen pro Übung.</p>
+        <h2 className="st-empty__title">Your exercise will appear here.</h2>
+        <p className="er-muted">Tell your coach on the right what you would like to practise and press Start.</p>
       </section>
     );
   }
@@ -488,16 +488,16 @@ export function ExercisePanel({
                 <span className="st-exercise__submit">
                   {answered < total && (
                     <span className="st-caption">
-                      {answered} von {total} beantwortet
+                      {answered} of {total} answered
                     </span>
                   )}
                   <button
                     type="submit"
                     className="er-button er-button--primary"
                     disabled={busy}
-                    title="Tastatur: 1 2 3 wählen · ↑ ↓ Frage · ← → Runde · ↵ abgeben"
+                    title="Keys: 1 2 3 pick · ↑ ↓ item · ← → round · ↵ submit"
                   >
-                    Abgeben <kbd className="st-kbd--on-accent">↵</kbd>
+                    Submit <kbd className="st-kbd--on-accent">↵</kbd>
                   </button>
                 </span>
               </>
@@ -505,16 +505,16 @@ export function ExercisePanel({
             {state === 'submitted' &&
               (onRetry ? (
                 <>
-                  <span className="st-caption">Noch keine Korrektur angekommen.</span>
+                  <span className="st-caption">Grading did not arrive yet.</span>
                   <button type="button" className="er-button er-button--primary" onClick={onRetry}>
-                    Erneut senden
+                    Send again
                   </button>
                 </>
               ) : (
-                <span className="st-caption st-pending">{busy ? 'Der Coach korrigiert …' : 'Abgegeben.'}</span>
+                <span className="st-caption st-pending">{busy ? 'Coach is grading…' : 'Submitted.'}</span>
               ))}
-            {state === 'skipped' && <span className="st-caption">Nicht abgegeben · nur lesen</span>}
-            {state === 'done' && <span className="st-caption">Sitzung beendet · nur lesen</span>}
+            {state === 'skipped' && <span className="st-caption">Not submitted · read only</span>}
+            {state === 'done' && <span className="st-caption">Session finished · read only</span>}
           </div>
         )}
       </form>

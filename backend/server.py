@@ -1156,6 +1156,8 @@ class StudioRequest(BaseModel):
     feedbackLanguage: studio.FeedbackLanguage = "en"
     # Opened from Profil: the B1 subskill this session is for (an id from b1_index.json).
     target: Optional[str] = Field(default=None, max_length=80)
+    # Quick challenge mode: immediately propose a ready-to-start plan on Turn 1.
+    quick: bool = False
 
 
 class StudioResponse(BaseModel):
@@ -1213,6 +1215,7 @@ def studio_turn(req: StudioRequest):
             finish_id=req.finishId,
             feedback_language=req.feedbackLanguage,
             target=target,
+            quick=req.quick,
         )
     except studio.StudioError as exc:
         _agent_log.warning("studio: %s", exc)

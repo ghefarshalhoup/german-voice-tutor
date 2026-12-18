@@ -55,8 +55,10 @@ interface Saved {
   turns: StudioTurn[];
   answers: Record<number, Answers>; // per round
   startedAt?: number;
-  /** The B1 subskill this session is for (opened from Profil), or null. */
+  /** The B1 subskill this session is for (opened from Profile / Quick challenge), or null. */
   target?: string | null;
+  /** Quick challenge mode: proposes a ready-to-start plan on Turn 1. */
+  quick?: boolean;
 }
 
 function loadSaved(): Saved | null {
@@ -90,13 +92,19 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]');
 }
 
-export function StudioScreen({ skill = null }: { skill?: string | null }) {
-  // Opened from Profil for another subskill than the saved session's: start a new session.
+export function StudioScreen({ skill = null, quick = false }: { skill?: string | null; quick?: boolean }) {
+  // Start fresh if opened for a different subskill, or if switching between Learn a rule (chat)
+  // and Quick challenge while still in the pre-exercise planning phase.
   const saved = useRef((() => {
     const s = loadSaved();
-    return s && skill && (s.target ?? null) !== skill ? null : s;
+    if (!s) return null;
+    if (skill && (s.target ?? null) !== skill) return null;
+    const hasRounds = deriveRounds(s.turns ?? []).rounds.length > 0;
+    if (!hasRounds && Boolean(s.quick) !== quick) return null;
+    return s;
   })()).current;
   const target = skill ?? saved?.target ?? null;
+  const isQuick = saved ? Boolean(saved.quick) : quick;
   const [targetLabel, setTargetLabel] = useState<string | null>(null);
   const [turns, setTurns] = useState<StudioTurn[]>(saved?.turns ?? []);
   const [answers, setAnswers] = useState<Record<number, Answers>>(saved?.answers ?? {});
@@ -138,9 +146,8 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
   const onReview = hasReview && index === rounds.length;
   const round: Round | undefined = onReview ? undefined : rounds[index];
   const newest = rounds[rounds.length - 1];
-  // Before the first Übung the coach is alone on screen: the plan, then Starten.
+  // Before the first Übung the coach is alone on screen: chat first, then plan, then Start.
   const planning = rounds.length === 0 && !done;
-  const accepted = turns.some(isPlanTurn);
   const planIndex = (() => {
     for (let i = turns.length - 1; i >= 0; i--) {
       if (isPlanTurn(turns[i])) return -1; // the newest plan was already accepted
@@ -181,11 +188,11 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt, target } satisfies Saved));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns, answers, startedAt, target, quick: isQuick } satisfies Saved));
     } catch {
       // Storage full or blocked: the session still works, it just will not survive a reload.
     }
-  }, [turns, answers, startedAt, target]);
+  }, [turns, answers, startedAt, target, isQuick]);
 
   useEffect(() => {
     try {
@@ -277,6 +284,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
         finishId,
         languageRef.current,
         target,
+        isQuick,
       );
       setTurns([
         ...history,
@@ -307,13 +315,13 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
   const onSubmitAnswers = () => {
     if (pending || !round) return;
     const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
-    say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `${roundLabel(round)} abgegeben`);
+    say(answersMessage(round.exercise, answers[round.round] ?? {}, minutes), `${roundLabel(round)} submitted`);
   };
 
   const onStart = (plan: Plan) => {
     setStartedAt(Date.now());
-    const text = `${PLAN_LABELS[plan.style]} · ${plan.items} Aufgaben · ${plan.minutes} Min. · ${plan.topic}`;
-    say(`${PLAN_PREFIX}: Thema: ${plan.topic} | Stil: ${plan.style} | Aufgaben: ${plan.items} | Minuten: ${plan.minutes}`, `Starten · ${text}`);
+    const text = `${PLAN_LABELS[plan.style]} · ${plan.items} items · ${plan.minutes} min · ${plan.topic}`;
+    say(`${PLAN_PREFIX}: Thema: ${plan.topic} | Stil: ${plan.style} | Aufgaben: ${plan.items} | Minuten: ${plan.minutes}`, `Started · ${text}`);
   };
 
   const onSend = (event: FormEvent) => {
@@ -385,7 +393,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
     ? nextRound && !done
       ? { label: roundLabel(nextRound), onClick: () => go(index + 1) }
       : hasReview && index === rounds.length - 1
-        ? { label: 'Rückblick', onClick: () => go(rounds.length) }
+        ? { label: 'Report', onClick: () => go(rounds.length) }
         : null
     : null;
 
@@ -395,7 +403,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
       ? () => void ask(failed)
       : undefined;
 
-  const pageLabel = (i: number) => (i === rounds.length ? 'Rückblick' : roundLabel(rounds[i]));
+  const pageLabel = (i: number) => (i === rounds.length ? 'Report' : roundLabel(rounds[i]));
 
   return (
     <div
@@ -467,14 +475,19 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
       <aside className="st-rail" aria-label="Coach">
         <header className="st-rail__head">
           <span className="st-avatar" aria-hidden="true">
-            C
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 18.5v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1" />
+              <circle cx="12" cy="7.5" r="3.5" />
+            </svg>
           </span>
           <span className="st-rail__who">
             <span className="st-rail__name">Coach</span>
-            {(done || planning) && <span className="st-rail__sub">{done ? 'Sitzung beendet' : 'Neue Sitzung'}</span>}
-            {target && <span className="st-rail__target">Ziel: {targetLabel ?? target}</span>}
+            {(done || planning) && (
+              <span className="st-rail__sub">{done ? 'Session finished' : isQuick ? 'Quick challenge' : 'Learn a rule'}</span>
+            )}
+            {target && <span className="st-rail__target">Focus: {targetLabel ?? target}</span>}
           </span>
-          <div className="st-lang" role="group" aria-label="Sprache der Erklärungen">
+          <div className="st-lang" role="group" aria-label="Explanation language">
             <span className="st-lang__label">Feedback</span>
             {(['de', 'en'] as const).map((l) => (
               <button key={l} type="button" aria-pressed={language === l} onClick={() => setLanguage(l)}>
@@ -484,12 +497,12 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
           </div>
         </header>
 
-        <div className="st-rail__list" ref={listRef} role="log" aria-live="polite" aria-label="Gespräch mit dem Coach">
+        <div className="st-rail__list" ref={listRef} role="log" aria-live="polite" aria-label="Conversation with your coach">
           {turns.map((turn, i) => {
             if (turn.role === 'user') {
-              if (isFinishTurn(turn)) return <Event key={i}>Sitzung beenden</Event>;
-              if (isPlanTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Plan angenommen'}</Event>;
-              if (isAnswersTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Antworten abgegeben'}</Event>;
+              if (isFinishTurn(turn)) return <Event key={i}>Session ended</Event>;
+              if (isPlanTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Plan accepted'}</Event>;
+              if (isAnswersTurn(turn)) return <Event key={i} tick>{turn.display ?? 'Answers submitted'}</Event>;
               return <MeMessage key={i} text={turn.display ?? turn.content} />;
             }
             if (!turn.reply) return null;
@@ -497,7 +510,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
             const graded = rounds.findIndex((r) => r.gradedBy === i);
             const brought = turn.reply.exercise ? rounds.findIndex((r) => r.turn === i) : -1;
             const isFinal = i === finalIndex;
-            // The visuals of a grading reply live in that round's report, the Rückblick's on its
+            // The visuals of a grading reply live in that round's report, the Report's on its
             // own page; anything else (an answer to a question) stays here.
             const keepVisuals = graded < 0 && !(isFinal && hasReview);
             const blocks = turn.reply.chat.filter((b) => keepVisuals || !isVisual(b));
@@ -505,7 +518,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
             if (graded >= 0 && graded !== index) {
               links.push(
                 <button key="r" type="button" className="st-pill" onClick={() => go(graded)}>
-                  Ergebnis {roundLabel(rounds[graded])} <span aria-hidden="true">→</span>
+                  Results · {roundLabel(rounds[graded])} <span aria-hidden="true">→</span>
                 </button>,
               );
             }
@@ -519,7 +532,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
             if (isFinal && hasReview && !onReview) {
               links.push(
                 <button key="f" type="button" className="st-pill" onClick={() => go(rounds.length)}>
-                  Rückblick ansehen <span aria-hidden="true">→</span>
+                  View report <span aria-hidden="true">→</span>
                 </button>,
               );
             }
@@ -537,7 +550,7 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
           })}
           {pending && (
             <CoachMessage>
-              <div className="er-typing" role="status" aria-label="Der Coach schreibt">
+              <div className="er-typing" role="status" aria-label="Coach is typing">
                 <span />
                 <span />
                 <span />
@@ -546,48 +559,63 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
           )}
           {failed && !pending && (
             <div className="er-error" role="alert">
-              Der Coach hat nicht geantwortet.{' '}
+              Coach could not be reached.{' '}
               <button type="button" className="er-link" onClick={() => void ask(failed)}>
-                Erneut versuchen
+                Try again
               </button>
             </div>
           )}
-          {done && <Event tick={!!finalTurn?.profileSaved}>{finalTurn?.profileSaved ? 'Sitzung beendet · Profil gespeichert' : 'Sitzung beendet'}</Event>}
+          {done && <Event tick={!!finalTurn?.profileSaved}>{finalTurn?.profileSaved ? 'Session finished · Saved to profile' : 'Session finished'}</Event>}
         </div>
 
         {done ? (
           <div className="st-rail__end">
             <button type="button" className="er-link" onClick={() => navigate('profil')}>
-              Profil ansehen
+              Open profile
             </button>
-            <Button onClick={newSession}>Neue Sitzung</Button>
+            <Button onClick={newSession}>New session</Button>
           </div>
         ) : (
           <div className="st-rail__compose">
+            {planning && !openPlan && !pending && turns.length === 1 && !isQuick && (
+              <div className="st-starters" role="group" aria-label="Quick replies">
+                {['Explain the rule briefly first', 'Give me a short 5-min drill', 'Let’s practise a different topic'].map((prompt) => (
+                  <button key={prompt} type="button" className="st-starter" onClick={() => say(prompt)}>
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
             <form className="er-composer" onSubmit={onSend}>
               <label htmlFor="st-chat-input" className="er-visually-hidden">
-                Nachricht an den Coach
+                Message to your coach
               </label>
               <textarea
                 id="st-chat-input"
                 ref={inputRef}
                 className="er-composer__input"
                 rows={1}
-                placeholder={planning ? (accepted ? 'Frag den Coach …' : 'Etwas ändern? Schreib es dem Coach …') : 'Frag den Coach …'}
+                placeholder={
+                  planning
+                    ? openPlan
+                      ? 'Want to tweak the plan? Tell your coach…'
+                      : 'Reply to your coach…'
+                    : 'Ask your coach…'
+                }
                 value={draft}
                 maxLength={MAX_MESSAGE_CHARS}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={onComposerKey}
               />
-              <button type="submit" className="er-link" disabled={pending || !draft.trim()} aria-label="Senden">
+              <button type="submit" className="er-link" disabled={pending || !draft.trim()} aria-label="Send">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M5 12h14M13 6l6 6-6 6" />
                 </svg>
               </button>
             </form>
             {rounds.length > 0 && (
-              <button type="button" className="st-quiet st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE, 'Sitzung beenden', newFinishId())}>
-                Sitzung beenden
+              <button type="button" className="st-quiet st-finish" disabled={pending} onClick={() => say(FINISH_MESSAGE, 'Session ended', newFinishId())}>
+                End session
               </button>
             )}
           </div>
@@ -600,13 +628,13 @@ export function StudioScreen({ skill = null }: { skill?: string | null }) {
 // ---------------------------------------------------------------- pieces
 
 const PLAN_LABELS: Record<Plan['style'], string> = {
-  gaps: 'Lücken',
-  choice: 'Auswahl',
-  free_text: 'Freier Text',
-  mixed: 'Gemischt',
+  gaps: 'Gaps',
+  choice: 'Choice',
+  free_text: 'Free text',
+  mixed: 'Mixed',
 };
 
-/** The coach's offer: topic, style and length, all changeable, then Starten. */
+/** The coach's offer: topic, style and length, all changeable, then Start. */
 function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart: (plan: Plan) => void }) {
   const [draft, setDraft] = useState<Plan>(plan);
   useEffect(() => setDraft(plan), [plan]);
@@ -614,19 +642,19 @@ function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart:
   return (
     <form
       className="st-plan"
-      aria-label="Vorschlag des Coaches"
+      aria-label="Coach plan"
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy && draft.topic.trim()) onStart({ ...draft, topic: draft.topic.trim() });
       }}
     >
       <label className="st-plan__row">
-        <span className="st-plan__label">Thema</span>
+        <span className="st-plan__label">Topic</span>
         <input className="st-plan__input" value={draft.topic} maxLength={120} onChange={(e) => set('topic', e.target.value)} />
       </label>
       <div className="st-plan__row">
         <span className="st-plan__label" id="st-plan-style">
-          Stil
+          Style
         </span>
         <div className="st-plan__chips" role="radiogroup" aria-labelledby="st-plan-style">
           {(Object.keys(PLAN_LABELS) as Plan['style'][]).map((style) => (
@@ -638,7 +666,7 @@ function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart:
       </div>
       <div className="st-plan__pair">
         <label className="st-plan__row">
-          <span className="st-plan__label">Aufgaben</span>
+          <span className="st-plan__label">Items</span>
           <select className="st-plan__input" value={draft.items} onChange={(e) => set('items', Number(e.target.value))}>
             {[3, 5, 8, 10].concat([3, 5, 8, 10].includes(plan.items) ? [] : [plan.items]).sort((a, b) => a - b).map((n) => (
               <option key={n} value={n}>
@@ -648,18 +676,18 @@ function PlanCard({ plan, busy, onStart }: { plan: Plan; busy: boolean; onStart:
           </select>
         </label>
         <label className="st-plan__row">
-          <span className="st-plan__label">Zeit</span>
+          <span className="st-plan__label">Time</span>
           <select className="st-plan__input" value={draft.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
             {[5, 10, 15, 20].concat([5, 10, 15, 20].includes(plan.minutes) ? [] : [plan.minutes]).sort((a, b) => a - b).map((n) => (
               <option key={n} value={n}>
-                {n} Min.
+                {n} min
               </option>
             ))}
           </select>
         </label>
       </div>
       <Button type="submit" disabled={busy || !draft.topic.trim()}>
-        Starten
+        Start exercise
       </Button>
     </form>
   );
@@ -700,7 +728,7 @@ function Pager({
         ))}
       </ol>
       <span className="st-pager__label" aria-live="polite">
-        <strong>{label(index)}</strong> · {index + 1} von {count}
+        <strong>{label(index)}</strong> · {index + 1} of {count}
       </span>
       <button
         type="button"
@@ -734,10 +762,10 @@ function SessionReview({
   onNew: () => void;
 }) {
   return (
-    <section className="st-exercise st-review" aria-label="Rückblick">
+    <section className="st-exercise st-review" aria-label="Report">
       <header className="st-exercise__head">
-        <p className="st-exercise__number">Sitzung beendet{profileSaved ? ' · Profil gespeichert' : ''}</p>
-        <h2 className="st-exercise__title">Rückblick</h2>
+        <p className="st-exercise__number">Session finished{profileSaved ? ' · Saved to profile' : ''}</p>
+        <h2 className="st-exercise__title">Report</h2>
       </header>
       {profileSaved && learning && <SavedToProfile learning={learning} />}
       <div className="st-review__blocks">
@@ -749,7 +777,7 @@ function SessionReview({
       </div>
       {rounds.length > 0 && (
         <div className="st-review__rounds">
-          <h3 className="er-label">Übungen dieser Sitzung</h3>
+          <h3 className="er-label">Exercises in this session</h3>
           <ol>
             {rounds.map((r, i) => {
               const right = r.results ? Object.values(r.results).filter((x) => x.verdict === 'right').length : null;
@@ -758,7 +786,7 @@ function SessionReview({
                   <button type="button" className="st-review__round" onClick={() => onGo(i)}>
                     <span>{r.exercise.title}</span>
                     <span className="st-caption">
-                      {right === null ? 'nicht korrigiert' : `${right} / ${r.exercise.items.length} richtig`} <span aria-hidden="true">→</span>
+                      {right === null ? 'not graded' : `${right} / ${r.exercise.items.length} correct`} <span aria-hidden="true">→</span>
                     </span>
                   </button>
                 </li>
@@ -768,9 +796,9 @@ function SessionReview({
         </div>
       )}
       <div className="st-review__actions">
-        <Button onClick={onNew}>Neue Sitzung</Button>
+        <Button onClick={onNew}>New session</Button>
         <button type="button" className="er-link" onClick={() => navigate('profil')}>
-          Profil ansehen <span aria-hidden="true">→</span>
+          Open profile <span aria-hidden="true">→</span>
         </button>
       </div>
     </section>
@@ -781,8 +809,8 @@ function SessionReview({
 function SavedToProfile({ learning }: { learning: NonNullable<StudioTurn['learning']> }) {
   const step = learning.nextStep;
   return (
-    <div className="st-saved" aria-label="Im Profil gespeichert">
-      <h3 className="er-label">Im Profil gespeichert</h3>
+    <div className="st-saved" aria-label="Saved to profile">
+      <h3 className="er-label">Saved to profile</h3>
       {learning.evidence.length > 0 ? (
         <ul className="st-saved__list">
           {learning.evidence.map((e, i) => (
@@ -791,18 +819,18 @@ function SavedToProfile({ learning }: { learning: NonNullable<StudioTurn['learni
                 {e.example}
               </span>
               <span className="st-caption">
-                {e.label} · {e.outcome === 'correct' ? 'richtig' : e.outcome === 'partly' ? 'teilweise' : 'falsch'} ·{' '}
-                {e.help ? 'mit Hilfe' : 'ohne Hilfe'}
+                {e.label} · {e.outcome === 'correct' ? 'correct' : e.outcome === 'partly' ? 'partly right' : 'wrong'} ·{' '}
+                {e.help ? 'guided' : 'independent'}
               </span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="st-caption">Keine B1-Fähigkeit geprüft · Fähigkeiten unverändert</p>
+        <p className="st-caption">No B1 subskill graded · Skills unchanged</p>
       )}
       {step && (
         <p className="st-saved__next">
-          <strong>Als Nächstes:</strong> {step.activity === 'stimme' ? 'Im Gespräch anwenden' : 'Im Studio üben'} · {step.short ?? step.label}
+          <strong>Next step:</strong> {step.activity === 'stimme' ? 'Apply in voice' : 'Practise in Studio'} · {step.short ?? step.label}
         </p>
       )}
     </div>

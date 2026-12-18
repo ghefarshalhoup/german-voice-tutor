@@ -1,14 +1,9 @@
 /**
- * Voice path: Start → Anruf (live call) → Rückblick.
+ * Speak (#/stimme): Start -> Live Call (waveform glass stage) -> Report.
  *
- * The start screen is one button: "Gespräch starten". Mood, length and voice sit behind
- * "Einstellungen" and are remembered in localStorage, so most calls start with one click.
- * The call itself runs through TutorSession (src/voice/tutorSession.ts).
- *
- * Opened from Profil (#/stimme?skill=…) the call is guided practice for that B1 subskill: the
- * server gives the coach a role, a goal and a first question, and the Rückblick looks for the
- * learner's own uses of it. "Frei sprechen" turns it back into a free call (any topic, B1).
- * Every call gets an id, so the Rückblick saves it to the profile once, even on a retry.
+ * Mood, length and voice sit cleanly behind "Settings" and are remembered in localStorage so
+ * most calls start with one click. Wire values sent to POST /voice/realtime/session stay
+ * unchanged (locker/geduldig/streng, 5/10/15, weiblich/maennlich).
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -19,16 +14,16 @@ import { CallScreen } from './CallScreen';
 import { RueckblickCard } from './RueckblickCard';
 
 const MOODS: ReadonlyArray<{ id: Mood; label: string; hint: string }> = [
-  { id: 'locker', label: 'locker', hint: 'Entspannt, Alltagssprache. Du bestimmst das Thema.' },
-  { id: 'geduldig', label: 'geduldig', hint: 'Langsam, einfach, ermutigend.' },
-  { id: 'streng', label: 'streng', hint: 'Ganze Sätze, Fehler werden benannt.' },
+  { id: 'locker', label: 'Casual', hint: 'Relaxed everyday German. You choose the topic.' },
+  { id: 'geduldig', label: 'Patient', hint: 'Calm, clear, encouraging, with gentle recasts.' },
+  { id: 'streng', label: 'Strict', hint: 'Full sentences expected; mistakes are called out directly.' },
 ];
 
 const LENGTHS: ReadonlyArray<CallLength> = [5, 10, 15];
 
 const VOICES: ReadonlyArray<{ id: VoiceGender; label: string; summary: string }> = [
-  { id: 'weiblich', label: 'weiblich', summary: 'weibliche Stimme' },
-  { id: 'maennlich', label: 'männlich', summary: 'männliche Stimme' },
+  { id: 'weiblich', label: 'Female', summary: 'Female voice' },
+  { id: 'maennlich', label: 'Male', summary: 'Male voice' },
 ];
 
 const SETTINGS_KEY = 'er-stimme-settings-v1';
@@ -80,11 +75,10 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
     try {
       window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch {
-      // Storage blocked: the settings simply reset next time.
+      // Storage blocked: settings reset next time.
     }
   }, [settings]);
 
-  // Close the AudioContext when the voice path is left entirely.
   useEffect(
     () => () => {
       void audioCtx.current?.close().catch(() => undefined);
@@ -103,7 +97,6 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setSettings((prev) => ({ ...prev, [key]: value }));
 
   const startCall = () => {
-    // Created inside the click, so the browser allows audio.
     if (!audioCtx.current || audioCtx.current.state === 'closed') {
       const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
       audioCtx.current = new AudioCtor();
@@ -120,6 +113,7 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
         length={length}
         voiceGender={voiceGender}
         target={target}
+        targetLabel={target ? skillLabel : null}
         audioCtx={audioCtx.current}
         onRetry={startCall}
         onCancel={() => setStep({ name: 'start' })}
@@ -143,35 +137,38 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
     );
   }
 
-  const moodHint = MOODS.find((m) => m.id === mood)?.hint;
-  const voiceSummary = VOICES.find((v) => v.id === voiceGender)?.summary;
+  const moodMeta = MOODS.find((m) => m.id === mood) ?? MOODS[1];
+  const voiceSummary = VOICES.find((v) => v.id === voiceGender)?.summary ?? 'Female voice';
 
   return (
-    <Card className="er-stimme" label="Stimme">
+    <Card className="er-stimme" label="Speak">
       <div className="er-card__head">
-        <h1 className="er-title">Stimme</h1>
+        <h1 className="er-title">Speak</h1>
+        <span className="er-muted">
+          {moodMeta.label} · {length} min · {voiceSummary}
+        </span>
       </div>
 
       <div className="er-center er-grow" style={{ justifyContent: 'center' }}>
         <StillOrb />
         {target ? (
           <div className="er-stimme__guided">
-            <p className="er-label">Geführtes Gespräch</p>
-            <p className="er-lead">{skillLabel ?? 'B1-Übung'}</p>
-            <p className="er-muted">Der Coach gibt dir Gelegenheiten dafür, ohne es vorzusagen.</p>
+            <p className="er-lead" lang="de">
+              {skillLabel ?? 'B1 guided practice'}
+            </p>
+            <p className="er-muted">
+              Your coach sets up natural moments for this rule without lecturing or giving away the form.
+            </p>
           </div>
         ) : (
-          <p className="er-lead">Deutsch sprechen, einfach so.</p>
+          <p className="er-lead">Speak German naturally, right here in the clouds.</p>
         )}
-        <p className="er-muted er-stimme__summary">
-          {mood} · {length} Min · {voiceSummary}
-        </p>
         <Button wide onClick={startCall}>
-          Gespräch starten
+          Start call
         </Button>
         {skill && (
           <button type="button" className="er-link" onClick={() => setGuided((g) => !g)}>
-            {guided ? 'Stattdessen frei sprechen' : `Zurück zum geführten Gespräch`}
+            {guided ? 'Switch to free conversation' : 'Back to guided practice'}
           </button>
         )}
         <button
@@ -181,14 +178,14 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
           aria-controls="er-stimme-settings"
           onClick={() => setOpen((o) => !o)}
         >
-          Einstellungen <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+          Settings <span aria-hidden="true">{open ? '▴' : '▾'}</span>
         </button>
       </div>
 
       {open && (
         <div id="er-stimme-settings" className="er-stimme__settings">
           <fieldset className="er-field">
-            <legend>Stimmung</legend>
+            <legend>Mood</legend>
             <div className="er-segments">
               {MOODS.map((m) => (
                 <label key={m.id} className="er-segment">
@@ -198,24 +195,24 @@ export function StimmeFlow({ skill = null }: { skill?: string | null }) {
               ))}
             </div>
             <div className="er-segment__hint" aria-live="polite">
-              {moodHint}
+              {moodMeta.hint}
             </div>
           </fieldset>
 
           <fieldset className="er-field">
-            <legend>Länge</legend>
+            <legend>Length</legend>
             <div className="er-segments">
               {LENGTHS.map((min) => (
                 <label key={min} className="er-segment">
                   <input type="radio" name="er-length" value={min} checked={length === min} onChange={() => set('length', min)} />
-                  <span>{min} Min</span>
+                  <span>{min} min</span>
                 </label>
               ))}
             </div>
           </fieldset>
 
           <fieldset className="er-field">
-            <legend>Stimme</legend>
+            <legend>Voice</legend>
             <div className="er-segments">
               {VOICES.map((v) => (
                 <label key={v.id} className="er-segment">

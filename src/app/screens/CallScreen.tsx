@@ -1,13 +1,7 @@
 /**
- * Stimme · Anruf (Figma 20:760): one indicator (the orb with a ripple that follows speech, and
- * a status line: Coach spricht / Du sprichst / Coach hört zu), a timer, round Stumm /
- * Untertitel / red Auflegen buttons, and captions. A phrase the coach saves shows briefly as
- * "Gespeichert: „…“" and is handed to the Rückblick.
- * Stimme · Fehler: connection failed or microphone blocked, with "Erneut versuchen".
- *
- * Timer (the prompt alone cannot keep time): a visible countdown from the chosen length;
- * about one minute before the end the server's wrap-up note goes to the tutor as a hidden
- * system message; two minutes after the limit the call hangs up and the Rückblick opens.
+ * Speak · Live Call: frosted-glass stage hovering in the sunrise clouds with a real-time
+ * audio waveform driven by TutorSession.getLevels(), countdown timer, phrase-saved toast,
+ * optional live captions, and 3 round controls (Mute, Captions, Hang up).
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -30,8 +24,8 @@ interface Props {
   mood: Mood;
   length: CallLength;
   voiceGender: VoiceGender;
-  /** Guided call: the B1 subskill from Profil. Null or absent: a free call. */
   target?: string | null;
+  targetLabel?: string | null;
   audioCtx: AudioContext;
   onEnd: (messages: ReadonlyArray<ChatMessage>, saved: ReadonlyArray<SavedPhrase>) => void;
   onRetry: () => void;
@@ -63,7 +57,17 @@ const formatClock = (seconds: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export function CallScreen({ mood, length, voiceGender, target = null, audioCtx, onEnd, onRetry, onCancel }: Props) {
+export function CallScreen({
+  mood,
+  length,
+  voiceGender,
+  target = null,
+  targetLabel = null,
+  audioCtx,
+  onEnd,
+  onRetry,
+  onCancel,
+}: Props) {
   const sessionRef = useRef<TutorSession | null>(null);
   const [status, setStatus] = useState<ConversationStatus>('loading');
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -75,12 +79,12 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
   const [saved, setSaved] = useState<ReadonlyArray<SavedPhrase>>([]);
   const [toast, setToast] = useState<string | null>(null);
 
-  // A call is a focus mode: the app bar hides its navigation until the call ends.
   useEffect(() => {
     const app = document.querySelector('.er-app');
     app?.setAttribute('data-focus', 'call');
     return () => app?.removeAttribute('data-focus');
   }, []);
+
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const connectedAt = useRef<number | null>(null);
@@ -99,7 +103,6 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
           setStatus(event.status);
           if (event.status === 'ready' && connectedAt.current === null) connectedAt.current = performance.now();
           if (event.status === 'error' && connectedAt.current !== null && !ended.current) {
-            // The connection dropped mid-call: release the mic now, keep the transcript.
             setFailure({ kind: 'connection', detail: event.detail ?? '' });
             window.setTimeout(() => session.dispose(), 0);
           }
@@ -121,11 +124,9 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
       }
     });
 
-    // Start on the next tick: React's development double-mount cancels this timer instead of
-    // opening (and immediately closing) a second call.
     const timer = window.setTimeout(() => {
       session.init().catch((err: unknown) => {
-        session.dispose(); // release anything init() already opened (the mic above all)
+        session.dispose();
         if (ended.current) return;
         setFailure({
           kind: isMicError(err) ? 'mic' : 'connection',
@@ -134,7 +135,6 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
       });
     }, 0);
 
-    // Leaving the screen (back button, route change, closing the tab) ends the call.
     const onPageHide = () => session.dispose();
     window.addEventListener('pagehide', onPageHide);
 
@@ -142,7 +142,7 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
       window.clearTimeout(timer);
       window.removeEventListener('pagehide', onPageHide);
       unsubscribe();
-      session.dispose(); // closes data channel + peer connection, stops every track and the audio
+      session.dispose();
       sessionRef.current = null;
     };
   }, [audioCtx, mood, length, voiceGender, target]);
@@ -174,39 +174,84 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
     return () => window.clearInterval(id);
   }, [length]);
 
-  // The "Gespeichert" note fades after a few seconds.
   useEffect(() => {
     if (!toast) return;
     const id = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // ---------------------------------------------------------------- ripple
+  // ---------------------------------------------------------------- live waveform canvas
 
-  const ringA = useRef<HTMLDivElement>(null);
-  const ringB = useRef<HTMLDivElement>(null);
+  const waveRef = useRef<HTMLCanvasElement>(null);
   const statusRef = useRef(status);
   statusRef.current = status;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
 
   useEffect(() => {
-    if (reducedMotion) return;
+    const canvas = waveRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = 440;
+    const H = 136;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
     let frame = 0;
-    let smooth = 0;
-    const tick = () => {
+    let smooth = 0.06;
+    let phase = 0;
+
+    const draw = () => {
+      const st = statusRef.current;
       const levels = sessionRef.current?.getLevels() ?? { partner: 0, you: 0 };
-      const target = statusRef.current === 'speaking' ? levels.partner : Math.max(levels.you, levels.partner);
-      smooth += (target - smooth) * 0.25;
-      if (ringA.current) {
-        ringA.current.style.transform = `scale(${1 + smooth * 0.45})`;
-        ringA.current.style.opacity = String(Math.min(1, smooth * 1.6));
-      }
-      if (ringB.current) {
-        ringB.current.style.transform = `scale(${1 + smooth * 0.9})`;
-        ringB.current.style.opacity = String(Math.min(0.6, smooth * 0.8));
-      }
-      frame = requestAnimationFrame(tick);
+      const raw = mutedRef.current
+        ? 0.02
+        : st === 'speaking'
+          ? Math.max(0.14, levels.partner)
+          : st === 'listening'
+            ? Math.max(0.12, levels.you)
+            : Math.max(0.05, levels.you * 0.7, levels.partner * 0.7);
+      smooth += (raw - smooth) * 0.2;
+      phase += reducedMotion ? 0 : 0.055 + smooth * 0.14;
+
+      ctx.clearRect(0, 0, W, H);
+      const midY = H / 2;
+
+      const isPartner = st === 'speaking';
+      const primary = isPartner ? 'rgba(168, 59, 59, 0.88)' : 'rgba(52, 39, 68, 0.78)';
+      const secondary = isPartner ? 'rgba(200, 90, 83, 0.34)' : 'rgba(116, 86, 152, 0.32)';
+
+      const drawWave = (ampScale: number, freq: number, phaseOff: number, stroke: string, width: number) => {
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 4) {
+          const norm = x / W;
+          // Smooth Hanning envelope so wave tapers gracefully at both edges
+          const env = Math.sin(norm * Math.PI);
+          const amp = (8 + smooth * 54) * ampScale * env * env;
+          const y =
+            midY +
+            Math.sin(norm * Math.PI * freq + phase + phaseOff) * amp +
+            Math.sin(norm * Math.PI * (freq * 1.8) - phase * 0.7 + phaseOff) * (amp * 0.32);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      };
+
+      drawWave(0.62, 3.2, 1.4, secondary, 2.2);
+      drawWave(1.0, 4.4, 0, primary, 2.8);
+
+      if (!reducedMotion) frame = requestAnimationFrame(draw);
     };
-    frame = requestAnimationFrame(tick);
+
+    draw();
     return () => cancelAnimationFrame(frame);
   }, [reducedMotion]);
 
@@ -216,14 +261,16 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
     const mic = failure.kind === 'mic';
     const learnerSpoke = messages.some((m) => m.role === 'user' && m.content.trim());
     return (
-      <Card label="Stimme · Fehler">
-        <h1 className="er-title">Stimme</h1>
+      <Card label="Speak · Connection issue">
+        <div className="er-card__head">
+          <h1 className="er-title">Speak</h1>
+        </div>
         <div className="er-center er-grow" style={{ justifyContent: 'center' }} role="alert">
-          <p className="er-lead">{mic ? 'Mikrofon blockiert' : 'Verbindung fehlgeschlagen'}</p>
-          <p className="er-muted" style={{ maxWidth: 360, margin: 0 }}>
+          <p className="er-lead">{mic ? 'Microphone access blocked' : 'Could not connect'}</p>
+          <p className="er-muted" style={{ maxWidth: 380, margin: 0 }}>
             {mic
-              ? 'Erlaube den Zugriff auf das Mikrofon (Schloss-Symbol in der Adressleiste) und versuche es noch einmal.'
-              : 'Die Verbindung zum Gesprächspartner ist nicht zustande gekommen oder abgebrochen. Prüfe, ob das Backend läuft, und versuche es noch einmal.'}
+              ? 'Allow microphone access in your browser address bar, then try again.'
+              : 'The voice session could not connect or dropped. Make sure the backend server is running and try again.'}
           </p>
           {import.meta.env.DEV && failure.detail && (
             <p className="er-muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
@@ -232,14 +279,14 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
           )}
         </div>
         <div className="er-actions" style={{ justifyContent: 'center' }}>
-          <Button onClick={onRetry}>Erneut versuchen</Button>
+          <Button onClick={onRetry}>Try again</Button>
           {learnerSpoke ? (
             <Button variant="secondary" onClick={hangUp}>
-              Zum Rückblick
+              View report
             </Button>
           ) : (
             <Button variant="secondary" onClick={onCancel}>
-              Zurück
+              Back
             </Button>
           )}
         </div>
@@ -253,84 +300,86 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
   const connecting = status === 'loading' || status === 'uninitialized';
 
   const statusText = connecting
-    ? 'Verbinde …'
+    ? 'Connecting…'
     : muted
-      ? 'Stumm geschaltet'
+      ? 'Muted'
       : status === 'speaking'
-        ? 'Coach spricht'
+        ? 'Coach is speaking'
         : status === 'listening'
-          ? 'Du sprichst …'
+          ? 'You are speaking…'
           : status === 'thinking'
-            ? 'Moment …'
-            : 'Coach hört zu';
+            ? 'Thinking…'
+            : 'Listening';
 
-  const recent = messages.filter((m) => m.content.trim()).slice(-6);
+  // Newest-first stream (live speech at top, followed by up to 2 recent turns fading downward).
+  const captionEntries: Array<{ key: string; who: 'coach' | 'you'; text: string; live?: boolean }> = [];
+  if (live.partner && live.partner !== '…') {
+    captionEntries.push({ key: 'live-coach', who: 'coach', text: live.partner, live: true });
+  }
+  if (live.you) {
+    captionEntries.push({ key: 'live-you', who: 'you', text: live.you, live: true });
+  }
+  const recentDone = messages.filter((m) => m.content.trim()).slice(-3).reverse();
+  recentDone.forEach((m, i) => {
+    captionEntries.push({
+      key: `msg-${messages.length - i}-${m.role}`,
+      who: m.role === 'assistant' ? 'coach' : 'you',
+      text: m.content.trim(),
+    });
+  });
+  const visibleCaptions = captionEntries.slice(0, 3);
 
   return (
-    <Card className="er-call" label="Stimme · Anruf">
+    <Card className="er-call" label="Speak · Live call">
       <div className="er-call__top">
-        <h1 className="er-title">Stimme</h1>
+        <div className="er-call__title-group">
+          <h1 className="er-title">Speak</h1>
+          {target && (
+            <span className="er-call__focus" lang="de">
+              {targetLabel ?? target}
+            </span>
+          )}
+        </div>
         <span
           className={`er-timer${over ? ' er-timer--over' : ''}`}
-          aria-label={over ? `Überzogen um ${formatClock(-remaining)}` : `Noch ${formatClock(remaining)}`}
+          aria-label={over ? `Over by ${formatClock(-remaining)}` : `${formatClock(remaining)} remaining`}
         >
           {connecting ? `${length}:00` : over ? `+${formatClock(-remaining)}` : formatClock(remaining)}
         </span>
       </div>
 
       <div className="er-center er-grow" style={{ justifyContent: 'center' }}>
-        {reducedMotion ? (
-          // Reduced motion: three still bars, and the status line says who is speaking.
-          <div className="er-orb" aria-hidden="true">
-            <div className="er-orb__core">
-              <span className="er-orb__bar" style={{ height: 12 }} />
-              <span className="er-orb__bar" style={{ height: status === 'speaking' ? 28 : 20 }} />
-              <span className="er-orb__bar" style={{ height: 12 }} />
-            </div>
-          </div>
-        ) : (
-          <div className="er-orb" aria-hidden="true">
-            <div className="er-orb__ring" ref={ringB} />
-            <div className="er-orb__ring" ref={ringA} />
-            <div className="er-orb__core">
-              <span className="er-orb__bar" style={{ height: 12 }} />
-              <span className="er-orb__bar" style={{ height: 28 }} />
-              <span className="er-orb__bar" style={{ height: 12 }} />
-            </div>
-          </div>
-        )}
+        <div className="er-wave-wrap" aria-hidden="true">
+          <canvas ref={waveRef} className="er-wave" />
+        </div>
         <p className="er-lead er-status" role="status" aria-live="polite">
           {statusText}
         </p>
         <p className={`er-saved-toast${toast ? ' er-saved-toast--on' : ''}`} role="status" aria-live="polite">
           {toast && (
             <>
-              Gespeichert: <span lang="de">„{toast}“</span>
+              Saved: <span lang="de">„{toast}“</span>
             </>
           )}
         </p>
       </div>
 
       {captionsOn && (
-        <div className="er-captions" aria-label="Untertitel" aria-live="polite">
-          {recent.length === 0 && !live.partner && !live.you && <span className="er-muted">Noch nichts gesagt.</span>}
-          {recent.map((m, i) => (
-            <div key={i} lang="de">
-              <span className="er-caption__who">{m.role === 'assistant' ? 'Coach' : 'Du'}</span>
-              {m.content}
-            </div>
-          ))}
-          {live.partner && live.partner !== '…' && (
-            <div className="er-caption--live" lang="de">
-              <span className="er-caption__who">Coach</span>
-              {live.partner}
-            </div>
-          )}
-          {live.you && (
-            <div className="er-caption--live" lang="de">
-              <span className="er-caption__who">Du</span>
-              {live.you}
-            </div>
+        <div className="er-captions er-captions--floating" aria-label="Live captions" aria-live="polite">
+          {visibleCaptions.length === 0 ? (
+            <p className="er-caption-empty">Listening…</p>
+          ) : (
+            visibleCaptions.map((entry, idx) => (
+              <p
+                key={entry.key}
+                className={`er-caption-line er-caption-line--${entry.who}${idx === 0 ? ' er-caption-line--top' : ''}${entry.live ? ' er-caption-line--live' : ''}`}
+                data-depth={idx}
+                lang="de"
+              >
+                {entry.who === 'you' && <span className="er-caption-tag">You</span>}
+                {entry.text}
+              </p>
+            ))
           )}
         </div>
       )}
@@ -341,7 +390,7 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
             type="button"
             className="er-round"
             aria-pressed={muted}
-            aria-label={muted ? 'Stummschaltung aufheben' : 'Stummschalten'}
+            aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
             disabled={connecting}
             onClick={() => {
               const next = !muted;
@@ -351,25 +400,25 @@ export function CallScreen({ mood, length, voiceGender, target = null, audioCtx,
           >
             <MicIcon off={muted} />
           </button>
-          <span aria-hidden="true">Stumm</span>
+          <span aria-hidden="true">Mute</span>
         </div>
         <div className="er-control">
           <button
             type="button"
             className="er-round"
             aria-pressed={captionsOn}
-            aria-label={captionsOn ? 'Untertitel aus' : 'Untertitel an'}
+            aria-label={captionsOn ? 'Hide captions' : 'Show captions'}
             onClick={() => setCaptionsOn((on) => !on)}
           >
             <CaptionsIcon />
           </button>
-          <span aria-hidden="true">Untertitel</span>
+          <span aria-hidden="true">Captions</span>
         </div>
         <div className="er-control">
-          <button type="button" className="er-round er-round--danger" aria-label="Auflegen" onClick={hangUp}>
+          <button type="button" className="er-round er-round--danger" aria-label="Hang up" onClick={hangUp}>
             <HangUpIcon />
           </button>
-          <span aria-hidden="true">Auflegen</span>
+          <span aria-hidden="true">Hang up</span>
         </div>
       </div>
     </Card>

@@ -4,6 +4,7 @@ dist/
 *.log
 .DS_Store
 .claude/
+.agents/
 
 # Secrets and local data
 .env

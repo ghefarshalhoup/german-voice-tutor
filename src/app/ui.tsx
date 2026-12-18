@@ -4,25 +4,22 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import type { Route } from './router';
 
 const SECTIONS: ReadonlyArray<{ id: Route; label: string }> = [
-  { id: 'studio', label: 'Studio' },
-  { id: 'stimme', label: 'Stimme' },
-  { id: 'profil', label: 'Profil' },
+  { id: 'studio', label: 'Learn a rule' },
+  { id: 'stimme', label: 'Speak' },
+  { id: 'profil', label: 'Profile' },
 ];
 
 /**
- * The bar on top of every screen: the wordmark (back to Home) and the three sections. During a
- * call the sections step aside (see CallScreen), so a stray click cannot end the call.
+ * Floating translucent sky nav bar on every room screen. During an active call the navigation
+ * steps aside (data-focus="call"), so a stray click cannot end the call.
  */
 export function AppBar({ route }: { route: Route }) {
   return (
     <header className="er-appbar">
-      <a href="#/" className="er-appbar__brand" aria-label="einfach reden, Startseite">
-        <span className="er-appbar__mark" aria-hidden="true">
-          e
-        </span>
-        einfach reden
+      <a href="#/" className="er-appbar__brand" aria-label="Einfach Reden, home">
+        Einfach Reden
       </a>
-      <nav className="er-appbar__nav" aria-label="Bereiche">
+      <nav className="er-appbar__nav" aria-label="Sections">
         {SECTIONS.map((s) => (
           <a key={s.id} href={`#/${s.id}`} className="er-appbar__link" aria-current={route === s.id ? 'page' : undefined}>
             {s.label}

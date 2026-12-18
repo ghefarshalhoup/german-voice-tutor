@@ -192,12 +192,14 @@ export function sendStudio(
   finishId?: string,
   feedbackLanguage: FeedbackLanguage = 'en',
   target?: string | null,
+  quick = false,
 ) {
   return postJson<StudioResponse>('/api/studio', {
     messages,
     feedbackLanguage,
     ...(finishId ? { finishId } : {}),
     ...(target ? { target } : {}),
+    ...(quick ? { quick: true } : {}),
   });
 }
 
