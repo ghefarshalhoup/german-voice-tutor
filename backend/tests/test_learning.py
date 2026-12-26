@@ -275,9 +275,9 @@ class StudioRouteTest(TempStore):
         with patch.object(server, "get_openai_client", return_value=fake):
             return fake, self.http.post("/api/studio", json={"messages": messages, **extra})
 
-    def test_start_shows_only_the_plan_with_the_target(self) -> None:
+    def test_quick_start_shows_only_the_plan_with_the_target(self) -> None:
         early = {**PLAN_REPLY, "exercise": EXERCISE}  # the coach jumps ahead
-        fake, res = self.post([early], [], target=DEM)
+        fake, res = self.post([early], [], target=DEM, quick=True)
         self.assertEqual(res.status_code, 200, res.text)
         reply = res.json()["reply"]
         self.assertIsNone(reply["exercise"])
@@ -285,6 +285,15 @@ class StudioRouteTest(TempStore):
         developer = fake.responses.create.call_args.kwargs["input"][0]["content"]
         self.assertIn("Dativ nach „mit“ · bestimmter Artikel", developer)
         self.assertIn("shared_next_step", developer)
+
+    def test_a_normal_start_talks_before_it_offers_a_plan(self) -> None:
+        early = {**PLAN_REPLY, "exercise": EXERCISE}  # the coach jumps ahead
+        _, res = self.post([early], [], target=DEM)
+        self.assertEqual(res.status_code, 200, res.text)
+        reply = res.json()["reply"]
+        self.assertIsNone(reply["exercise"])
+        self.assertIsNone(reply["plan"])
+        self.assertTrue(reply["chat"])
 
     def test_the_worksheet_opens_after_starten(self) -> None:
         messages = studio_conversation()[:2]
